@@ -1,0 +1,25 @@
+services:
+  jdownloader:
+    image: ghcr.io/kienxux/jdownloader-webui:latest   # or build it yourself: `build: .`
+    container_name: jdownloader
+    restart: unless-stopped
+    user: "1000:1000"            # files are created with this uid/gid
+    environment:
+      TZ: Europe/Berlin
+      WEBUI_PASSWORD_FILE: /run/secrets/webui_password   # or WEBUI_PASSWORD: "..."
+      JAVA_OPTIONS: "-Xms64m -Xmx1g"
+      # Optional: also connect to My.JDownloader (not needed for the web UI)
+      # MYJD_EMAIL: you@example.com
+      # MYJD_PASSWORD_FILE: /run/secrets/myjd_password
+      # MYJD_DEVICE_NAME: home-server
+    secrets:
+      - webui_password
+    volumes:
+      - ./config:/jdownloader/cfg      # JDownloader settings, download list, accounts
+      - ./downloads:/downloads         # your downloads
+    ports:
+      - "5800:5800"                    # web UI
+
+secrets:
+  webui_password:
+    file: ./webui_password.txt         # one line: the password for the web UI

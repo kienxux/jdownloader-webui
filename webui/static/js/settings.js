@@ -1,0 +1,148 @@
+// Settings view: curated basic settings, full advanced settings editor, extensions.
+import { html, useState, useEffect, api, Icon, toast, errToast, Switch, size } from "./lib.js";
+
+const GEN = "org.jdownloader.settings.GeneralSettings";
+const BASIC = [
+  { title: "Downloads", ifc: GEN, keys: ["DefaultDownloadFolder", "MaxSimultaneDownloads", "MaxChunksPerFile", "MaxDownloadsPerHostEnabled",
+    "MaxSimultaneDownloadsPerHost", "MaxForcedDownloads", "AutoStartDownloadOption", "IfFileExistsAction", "CleanupAfterDownloadAction",
+    "UseAvailableAccounts", "DupeManagerEnabled", "CreateFolderTrigger"] },
+  { title: "Speed", ifc: GEN, keys: ["DownloadSpeedLimitEnabled", "DownloadSpeedLimit", "PauseSpeed"] },
+  { title: "Disk space", ifc: GEN, keys: ["FreeSpaceCheckEnabled", "ForcedFreeSpaceOnDisk"] },
+  { title: "Reconnect", ifc: "jd.controlling.reconnect.ReconnectConfig", keys: ["AutoReconnectEnabled", "MaxReconnectRetryNum", "SecondsBeforeFirstIPCheck"] },
+  { title: "My.JDownloader", ifc: "org.jdownloader.api.myjdownloader.MyJDownloaderSettings", keys: ["AutoConnectEnabledV2", "DeviceName"],
+    hint: "Turn off auto connect to run without the My.JDownloader cloud (this web UI does not need it)." },
+];
+const LABELS = {
+  DefaultDownloadFolder: "Default download folder", MaxSimultaneDownloads: "Max. simultaneous downloads",
+  MaxChunksPerFile: "Max. connections (chunks) per file", MaxDownloadsPerHostEnabled: "Limit downloads per hoster",
+  MaxSimultaneDownloadsPerHost: "Max. downloads per hoster", MaxForcedDownloads: "Max. forced downloads",
+  AutoStartDownloadOption: "Start downloads when JDownloader starts", IfFileExistsAction: "If the file already exists",
+  CleanupAfterDownloadAction: "Remove finished downloads from the list", UseAvailableAccounts: "Use premium accounts",
+  DupeManagerEnabled: "Detect duplicate downloads", CreateFolderTrigger: "Create package folder",
+  DownloadSpeedLimitEnabled: "Speed limit enabled", DownloadSpeedLimit: "Speed limit (bytes/s)", PauseSpeed: "Speed when paused (bytes/s)",
+  FreeSpaceCheckEnabled: "Check free disk space", ForcedFreeSpaceOnDisk: "Keep at least this much free (MB)",
+  AutoReconnectEnabled: "Automatic reconnect", MaxReconnectRetryNum: "Max. reconnect retries", SecondsBeforeFirstIPCheck: "Seconds before first IP check",
+  AutoConnectEnabledV2: "Connect to My.JDownloader", DeviceName: "Device name",
+};
+const BYTES_PER_SEC = new Set(["DownloadSpeedLimit", "PauseSpeed"]);
+
+const pretty = v => { const s = String(v).replace(/_/g, " ").toLowerCase(); return s.charAt(0).toUpperCase() + s.slice(1); };
+function isNumType(t) { return ["INT", "LONG", "SHORT", "BYTE", "FLOAT", "DOUBLE"].includes(t); }
+
+/** One editable setting. e = AdvancedConfigAPIEntry */
+export function SettingRow({ e, label, showIfc, onSaved }) {
+  const [val, setVal] = useState(e.value);
+  const [txt, setTxt] = useState(() => (typeof e.value === "object" && e.value !== null ? JSON.stringify(e.value, null, 1) : ""));
+  const [busy, setBusy] = useState(false);
+  useEffect(() => { setVal(e.value); if (typeof e.value === "object" && e.value !== null) setTxt(JSON.stringify(e.value, null, 1)); }, [JSON.stringify(e.value)]);
+  const t = e.abstractType;
+  const save = async v => {
+    setBusy(true);
+    try { await api("/config/set", e.interfaceName, e.storage || null, e.key, v); setVal(v); toast(`${label || e.key} saved`, "ok"); onSaved && onSaved(); }
+    catch (err) { errToast(err); setVal(e.value); }
+    setBusy(false);
+  };
+  const reset = async () => {
+    try { await api("/config/reset", e.interfaceName, e.storage || null, e.key); toast(`${label || e.key} reset to default`, "ok"); onSaved && onSaved(); }
+    catch (err) { errToast(err); }
+  };
+  let input;
+  if (t === "BOOLEAN") input = html`<${Switch} checked=${val} disabled=${busy} onChange=${v => save(v)} />`;
+  else if (t === "ENUM" && e.enumOptions) input = html`<select value=${val} disabled=${busy} onChange=${ev => save(ev.target.value)}>
+      ${e.enumOptions.map(([v, l]) => html`<option value=${v}>${l || pretty(v)}</option>`)}</select>`;
+  else if (isNumType(t)) {
+    const conv = BYTES_PER_SEC.has(e.key);
+    input = html`<input type="number" value=${val} disabled=${busy} step=${t === "FLOAT" || t === "DOUBLE" ? "any" : "1"}
+      onChange=${ev => { const n = Number(ev.target.value); if (!Number.isNaN(n) && n !== e.value) save(n); }} />
+      ${conv ? html`<span class="small mute" style="white-space:nowrap">${val > 0 ? size(val) + "/s" : ""}</span>` : null}`;
+  }
+  else if (t === "STRING" || (typeof val === "string" && t !== "OBJECT")) input = html`<input type="text" value=${val ?? ""} disabled=${busy}
+      onChange=${ev => ev.target.value !== e.value && save(ev.target.value)} />`;
+  else input = html`<textarea rows="3" value=${txt} onInput=${ev => setTxt(ev.target.value)} />
+      <button class="btn sm" disabled=${busy} onClick=${() => { try { save(JSON.parse(txt)); } catch { toast("Invalid JSON", "err"); } }}>Save</button>`;
+  const changed = e.defaultValue !== undefined && JSON.stringify(e.defaultValue) !== JSON.stringify(e.value);
+  return html`<div class="set ${changed ? "changed" : ""}">
+    <div class="k">${label || e.key}${showIfc ? html` <span class="ifc">${(e.interfaceName || "").split(".").pop()}${e.storage ? " · " + e.storage : ""}</span>` : null}
+      ${e.docs ? html`<small>${e.docs}</small>` : null}</div>
+    <div class="v">${input}</div>
+    <div><button class="btn sm icon" title=${"Reset to default" + (e.defaultValue !== undefined ? ": " + JSON.stringify(e.defaultValue) : "")}
+      disabled=${!changed} onClick=${reset}><${Icon} n="refresh" /></button></div>
+  </div>`;
+}
+
+function Basic() {
+  const [groups, setGroups] = useState(null);
+  const load = async () => {
+    const out = [];
+    for (const g of BASIC) {
+      try {
+        const all = await api("/config/query", { configInterface: g.ifc, values: true, defaultValues: true, description: true, enumInfo: true });
+        const by = Object.fromEntries((all || []).map(e => [e.key, e]));
+        out.push({ ...g, entries: g.keys.map(k => by[k]).filter(Boolean) });
+      } catch { /* interface not available in this JD version */ }
+    }
+    setGroups(out);
+  };
+  useEffect(() => { load(); }, []);
+  if (!groups) return html`<div class="card empty">Loading…</div>`;
+  return groups.filter(g => g.entries.length).map(g => html`<div class="card" key=${g.title}><h3>${g.title}</h3>
+    ${g.hint ? html`<div class="small mute" style="padding:10px 14px 0">${g.hint}</div>` : null}
+    ${g.entries.map(e => html`<${SettingRow} key=${e.key} e=${e} label=${LABELS[e.key]} onSaved=${load} />`)}</div>`);
+}
+
+function Advanced() {
+  const [q, setQ] = useState("");
+  const [res, setRes] = useState(null);
+  const [busy, setBusy] = useState(false);
+  const search = async ev => {
+    ev && ev.preventDefault();
+    const s = q.trim();
+    if (s.length < 2) return toast("Type at least 2 characters", "err");
+    setBusy(true);
+    try {
+      const pat = ".*" + s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + ".*";
+      const r = await api("/config/query", { pattern: "(?i)" + pat, values: true, defaultValues: true, description: true, enumInfo: true, includeExtensions: true });
+      setRes(r || []);
+    } catch (e) { errToast(e); }
+    setBusy(false);
+  };
+  return html`<div class="card"><h3>Advanced settings</h3>
+    <form class="ctl" onSubmit=${search} style="border-bottom:1px solid var(--line)">
+      <input type="search" class="search" style="flex:1;max-width:420px" placeholder="Search setting name, e.g. speed, folder, fshare, reconnect"
+        value=${q} onInput=${e => setQ(e.target.value)} />
+      <button class="btn pri" disabled=${busy}><${Icon} n="search" />Search</button>
+      <span class="small mute">Changes are saved immediately. Highlighted rows differ from the default.</span>
+    </form>
+    ${res === null ? html`<div class="empty"><b>Every JDownloader setting</b>Search by name to view and edit it.</div>`
+      : !res.length ? html`<div class="empty">Nothing found for “${q}”.</div>`
+      : html`${res.length > 200 ? html`<div class="small warn" style="padding:8px 14px">${res.length} results – showing the first 200, refine your search.</div>` : null}
+        ${res.slice(0, 200).map(e => html`<${SettingRow} key=${e.interfaceName + e.storage + e.key} e=${e} showIfc onSaved=${search} />`)}`}
+  </div>`;
+}
+
+function Extensions() {
+  const [list, setList] = useState(null);
+  const load = async () => setList(await api("/extensions/list", { configInterface: true, description: true, enabled: true, iconKey: true, installed: true, name: true }));
+  useEffect(() => { load().catch(errToast); }, []);
+  const toggle = async (x, on) => {
+    try {
+      if (!x.installed) { await api("/extensions/install", x.id); toast(`Installing ${x.name} – JDownloader may need a restart`, "ok"); }
+      else { await api("/extensions/setEnabled", x.id, on); toast(`${x.name} ${on ? "enabled" : "disabled"}`, "ok"); }
+      setTimeout(load, 500);
+    } catch (e) { errToast(e); }
+  };
+  if (!list) return html`<div class="card empty">Loading…</div>`;
+  return html`<div class="card"><h3>Extensions</h3>${list.map(x => html`<div class="set" key=${x.id}>
+    <div class="k">${x.name}<small>${x.description || ""}</small></div>
+    <div class="v">${x.installed ? html`<${Switch} checked=${x.enabled} onChange=${on => toggle(x, on)} />` : html`<button class="btn sm" onClick=${() => toggle(x, true)}>Install</button>`}</div><div /></div>`)}</div>`;
+}
+
+export function Settings() {
+  const [tab, setTab] = useState(localStorage.getItem("jdw.set.tab") || "basic");
+  const go = t => { setTab(t); localStorage.setItem("jdw.set.tab", t); };
+  return html`<div class="tabs2">
+      ${[["basic", "Basic"], ["advanced", "Advanced"], ["ext", "Extensions"]].map(([k, l]) =>
+        html`<button class="btn ${tab === k ? "on" : ""}" onClick=${() => go(k)}>${l}</button>`)}
+    </div>
+    ${tab === "basic" ? html`<${Basic} />` : tab === "advanced" ? html`<${Advanced} />` : html`<${Extensions} />`}`;
+}

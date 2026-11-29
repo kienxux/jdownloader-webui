@@ -1,0 +1,6 @@
+__pycache__/
+*.pyc
+config/
+downloads/
+webui_password.txt
+.env
