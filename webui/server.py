@@ -273,19 +273,27 @@ class Handler(BaseHTTPRequestHandler):
                 FS.set_cfg(email=req.get("email"), password=req.get("password") or None, enabled=req.get("enabled"))
                 c = FS.cfg()
             return self._json(200, {"email": c["email"], "hasPassword": bool(c["password"]), "enabled": c["enabled"]})
-        if action in ("test", "login"):
-            # login: {answer} = the user's answer to Fshare's "not a robot" captcha
+        if action in ("test", "login", "otp"):
+            # login: {answer} = captcha sum; otp: {code} = code Fshare e-mailed
             try:
                 if action == "login":
                     FS.login(answer=str(req.get("answer", "")))
+                elif action == "otp":
+                    FS.submit_otp(req.get("code", ""))
+                elif FS.pending_otp:
+                    return self._json(200, {"otp": True, "error": "Enter the code Fshare e-mailed you"})
                 info = FS.account_info()
                 FSQ.wake()                      # links waiting for a login continue now
                 return self._json(200, info)
             except fshare.CaptchaRequired as e:
                 return self._json(200, {"captcha": True, "error": str(e)})
+            except fshare.OtpRequired as e:
+                return self._json(200, {"otp": True, "error": str(e)})
             except fshare.FshareError as e:
                 return self._json(400, {"error": str(e)})
         if action == "captcha":
+            if FS.pending_otp:
+                return self._json(200, {"otp": True})
             if not FS.pending:
                 try:
                     FS.login()
@@ -293,6 +301,8 @@ class Handler(BaseHTTPRequestHandler):
                     return self._json(200, {"captcha": False})
                 except fshare.CaptchaRequired:
                     pass
+                except fshare.OtpRequired:
+                    return self._json(200, {"otp": True})
                 except fshare.FshareError as e:
                     return self._json(400, {"error": str(e)})
             data, ctype = FS.captcha_image()

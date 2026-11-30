@@ -31,7 +31,7 @@ function FshareBadge() {
   if (!st || !st.configured) return null;
   const errs = st.events.filter(e => e.kind === "error" && e.ts > seen);
   if (st.needsLogin) return html`<button class="btn sm" style="border-color:var(--warn)" title="Fshare needs a login (captcha)"
-    onClick=${() => fshareCaptchaDialog()}><${Icon} n="key" />Fshare: log in${st.queued ? ` (${st.queued} waiting)` : ""}</button>`;
+    onClick=${() => fshareCaptchaDialog()}><${Icon} n="key" />${st.needsOtp ? "Fshare: enter e-mail code" : "Fshare: log in"}${st.queued ? ` (${st.queued} waiting)` : ""}</button>`;
   if (!st.queued && !errs.length && !st.blockedUntil) return null;
   const show = () => {
     const now = Date.now(); setSeen(now); localStorage.setItem("jdw.fs.seen", String(now));

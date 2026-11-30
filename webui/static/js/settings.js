@@ -4,30 +4,42 @@ import { html, useState, useEffect, useRef, api, fsapi, Icon, toast, errToast, S
 /** Fshare asks a "not a robot" sum at login: show it, the user answers, we log in. Resolves with account info or undefined. */
 export function fshareCaptchaDialog() {
   return openModal(close => {
+    const [mode, setMode] = useState("captcha");   // captcha | otp
     const [img, setImg] = useState(null), [ans, setAns] = useState(""), [err, setErr] = useState(""), [busy, setBusy] = useState(true);
     const ref = useRef();
+    const focus = () => setTimeout(() => ref.current && ref.current.focus(), 50);
+    const toOtp = msg => { setMode("otp"); setAns(""); setErr(msg || ""); setBusy(false); focus(); };
+    const done = async r => { toast("Fshare login OK", "ok"); close(r && !r.error ? r : await fsapi("test").catch(() => undefined)); };
     const load = async () => {
       setBusy(true); setErr("");
-      try { const r = await fsapi("captcha"); if (!r.captcha) { toast("Fshare login OK", "ok"); return close(await fsapi("test")); }
-        setImg(r.image); setAns(""); setTimeout(() => ref.current && ref.current.focus(), 50); }
+      try { const r = await fsapi("captcha");
+        if (r.otp) return toOtp();
+        if (!r.captcha) return done();
+        setMode("captcha"); setImg(r.image); setAns(""); focus(); }
       catch (e) { setErr(e.message); } finally { setBusy(false); }
     };
     useEffect(() => { load(); }, []);
     const submit = async e => {
       e.preventDefault(); setBusy(true); setErr("");
-      try { const r = await fsapi("login", { answer: ans });
-        if (r.captcha) { setErr("Wrong answer – here is a new one"); await load(); }
-        else { toast("Fshare login OK", "ok"); close(r); } }
-      catch (x) { setErr(x.message); setBusy(false); }
+      try {
+        const r = mode === "otp" ? await fsapi("otp", { code: ans }) : await fsapi("login", { answer: ans });
+        if (r.otp) return toOtp(mode === "otp" ? r.error : "");
+        if (r.captcha) { setErr(mode === "otp" ? "Fshare wants a new captcha" : "Wrong answer – here is a new one"); return load(); }
+        done(r);
+      } catch (x) { setErr(x.message); setBusy(false); }
     };
-    return html`<form onSubmit=${submit}><${ModalHead} title="Fshare login – are you human?" close=${close} />
-      <div class="mb"><p class="small mute">Fshare wants this sum solved before it lets the account log in. The login is remembered afterwards.</p>
-        <div style="text-align:center;margin:10px 0">${img ? html`<img src=${img} alt="captcha" style="background:#fff;border-radius:6px;padding:4px;max-width:100%" />` : "Loading…"}</div>
-        <div class="field"><label>Result</label><input type="text" inputmode="numeric" ref=${ref} value=${ans} onInput=${e => setAns(e.target.value)} /></div>
+    return html`<form onSubmit=${submit}><${ModalHead} title=${mode === "otp" ? "Fshare login – code from your e-mail" : "Fshare login – are you human?"} close=${close} />
+      <div class="mb">
+        ${mode === "otp"
+          ? html`<p class="small">Fshare sent a <b>one-time code to your e-mail</b>. Enter it here (only once – the login is remembered afterwards).</p>`
+          : html`<p class="small mute">Fshare wants this sum solved before it lets the account log in.</p>
+            <div style="text-align:center;margin:10px 0">${img ? html`<img src=${img} alt="captcha" style="background:#fff;border-radius:6px;padding:4px;max-width:100%" />` : "Loading…"}</div>`}
+        <div class="field"><label>${mode === "otp" ? "Code from the e-mail" : "Result"}</label>
+          <input type="text" inputmode="numeric" autocomplete="one-time-code" ref=${ref} value=${ans} onInput=${e => setAns(e.target.value)} /></div>
         ${err ? html`<div class="bad small">${err}</div>` : null}</div>
-      <footer><button type="button" class="btn" style="margin-right:auto" disabled=${busy} onClick=${load}><${Icon} n="refresh" />Other one</button>
+      <footer>${mode === "captcha" ? html`<button type="button" class="btn" style="margin-right:auto" disabled=${busy} onClick=${load}><${Icon} n="refresh" />Other one</button>` : null}
         <button type="button" class="btn" onClick=${() => close()}>Cancel</button>
-        <button class="btn pri" disabled=${busy || !ans.trim()}>Log in</button></footer></form>`;
+        <button class="btn pri" disabled=${busy || !ans.trim()}>${mode === "otp" ? "Confirm code" : "Log in"}</button></footer></form>`;
   }, { sticky: true });
 }
 
@@ -44,7 +56,7 @@ function Fshare() {
   };
   const test = async () => {
     setBusy(true); setInfo(null);
-    try { let r = await fsapi("test"); if (r.captcha) r = (await fshareCaptchaDialog()) || { error: "Login not finished" }; setInfo(r); }
+    try { let r = await fsapi("test"); if (r.captcha || r.otp) r = (await fshareCaptchaDialog()) || { error: "Login not finished" }; setInfo(r); }
     catch (e) { setInfo({ error: e.message }); } finally { setBusy(false); }
   };
   return html`<div class="card"><h3>Fshare – fast website links</h3>

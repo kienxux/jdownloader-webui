@@ -47,6 +47,10 @@ class CaptchaRequired(LoginRequired):
     """Fshare wants the 'not a robot' sum solved - a human answers it in the web UI."""
 
 
+class OtpRequired(LoginRequired):
+    """Fshare e-mailed a one-time code - a human types it in the web UI."""
+
+
 class FshareWeb:
     def __init__(self, data_dir):
         self.dir = data_dir
@@ -61,6 +65,7 @@ class FshareWeb:
         self.last_error = ""
         self.quota = ""
         self.pending = None        # {"csrf", "captcha"} while a login captcha waits for the user
+        self.pending_otp = None    # {"action", "fields", "code_field"} while an e-mail code is expected
         self._map = self._load(self.map_file, {})
 
     # ---------------------------------------------------------------- storage ---
@@ -182,24 +187,91 @@ class FshareWeb:
         _, page, _ = self._curl("POST", BASE + "/site/login", follow=True, data=form,
                                 headers={"Origin": BASE, "Referer": BASE + "/site/login",
                                          "Accept": "text/html,application/xhtml+xml,*/*;q=0.8"})
-        if self._is_guest(page) and "verifycode" in page.lower():
+        self._after_login_step(page, captcha_answered=answer is not None)
+
+    def _really_logged_in(self):
+        """Ask the account page itself: 200 = logged in, redirect to /site/login = not."""
+        st, page, loc = self._curl("GET", BASE + "/account/profile", follow=False)
+        return st == 200 and not self._is_guest(page)
+
+    def _after_login_step(self, page, captcha_answered=False):
+        low = page.lower()
+        if 'name="loginform[verifycode]"' in low and self._is_guest(page):
             m = re.search(r'["\'](/site/captcha[^"\'<>]+)["\']', page)
-            self.pending = {"csrf": self._csrf_of(page) or form["_csrf-app"],
-                            "captcha": html.unescape(m.group(1)) if m else "/site/captcha"}
+            self.pending = {"csrf": self._csrf_of(page) or "", "captcha": html.unescape(m.group(1)) if m else "/site/captchaV3"}
             self.logged_in = False
-            raise CaptchaRequired("Fshare wants a captcha answer before logging in (Settings → Fshare)"
-                                  if answer is None else "Wrong captcha answer - try the new one")
+            raise CaptchaRequired("Wrong captcha answer - try the new one" if captcha_answered
+                                  else "Fshare wants a captcha answer before logging in (Settings → Fshare)")
         self.pending = None
+        otp = self._find_otp_form(page)
+        if otp:
+            self.pending_otp = otp
+            self.logged_in = False
+            self._debug(page)
+            raise OtpRequired("Fshare sent a code to your e-mail - enter it to finish the login")
         if "đăng nhập trên nhiều thiết" in page:
             raise LoginRequired("Fshare: account is logged in on too many devices")
-        if self._is_guest(page):
+        if not self._really_logged_in():
             self.logged_in = False
-            raise LoginRequired("Fshare login failed - check e-mail/password in Settings → Fshare")
-        self.logged_in, self.csrf, self.last_error = True, self._csrf_of(page), ""
+            self._debug(page)
+            raise LoginRequired("Fshare login did not go through - check e-mail/password in Settings → Fshare")
+        self.pending_otp = None
+        self.logged_in, self.csrf, self.last_error = True, None, ""
+
+    def _debug(self, page):
+        """Keep the last unexpected login page (private, in the data folder) for troubleshooting."""
+        try:
+            p = os.path.join(self.dir, "last_login.html")
+            with open(p, "w") as f:
+                f.write(page)
+            os.chmod(p, 0o600)
+        except OSError:
+            pass
+
+    @staticmethod
+    def _find_otp_form(page):
+        """A form asking for a one-time code (e-mail / SMS OTP), if the page has one."""
+        for m in re.finditer(r"<form\b([^>]*)>(.*?)</form>", page, re.S | re.I):
+            attrs, body = m.group(1), m.group(2)
+            inputs = re.findall(r"<input\b[^>]*>", body, re.I)
+            fields, code_field = {}, None
+            for inp in inputs:
+                name = re.search(r'name="([^"]+)"', inp)
+                if not name:
+                    continue
+                name = html.unescape(name.group(1))
+                typ = (re.search(r'type="([^"]+)"', inp) or [None, "text"])[1].lower()
+                val = html.unescape((re.search(r'value="([^"]*)"', inp) or [None, ""])[1])
+                if re.search(r"otp|code|token_?verify|xac_?thuc|maxacnhan", name, re.I) and "verifycode" not in name.lower() \
+                        and typ not in ("hidden", "submit", "checkbox"):
+                    code_field = name
+                elif typ in ("hidden",) or (typ == "checkbox" and "checked" in inp.lower()):
+                    fields[name] = val
+            if code_field:
+                action = re.search(r'action="([^"]*)"', attrs)
+                return {"action": html.unescape(action.group(1)) if action and action.group(1) else "/site/login",
+                        "fields": fields, "code_field": code_field}
+        return None
+
+    def submit_otp(self, code):
+        if not self.pending_otp:
+            raise LoginRequired("No Fshare code is expected right now - start with 'Test login'")
+        o = self.pending_otp
+        data = dict(o["fields"])
+        data[o["code_field"]] = str(code).strip()
+        url = o["action"] if o["action"].startswith("http") else BASE + o["action"]
+        _, page, _ = self._curl("POST", url, follow=True, data=data,
+                                headers={"Origin": BASE, "Referer": url, "Accept": "text/html,application/xhtml+xml,*/*;q=0.8"})
+        otp = self._find_otp_form(page)
+        if otp and not self._really_logged_in():
+            self.pending_otp = otp
+            raise OtpRequired("Fshare did not accept that code - check the newest e-mail and try again")
+        self._after_login_step(page)
 
     def captcha_image(self):
         """PNG/JPEG bytes of the pending login captcha (fetched with the same session cookies)."""
-        if not self.pending:
+        pending = self.pending
+        if not pending:
             return None, None
         with self.lock:
             out = tempfile.NamedTemporaryFile(dir=self.dir, delete=False)
@@ -207,7 +279,7 @@ class FshareWeb:
             try:
                 p = subprocess.run(["curl", "-sS", "-m", "30", "-A", UA, "-b", self.jar, "-c", self.jar,
                                     "-H", "Referer: " + BASE + "/site/login", "-o", out.name, "-w", "%{content_type}",
-                                    BASE + self.pending["captcha"]], capture_output=True, timeout=40)
+                                    BASE + pending["captcha"]], capture_output=True, timeout=40)
                 with open(out.name, "rb") as f:
                     data = f.read()
             finally:
@@ -235,6 +307,8 @@ class FshareWeb:
     # ---------------------------------------------------------------- resolve ---
     def resolve(self, code, _again=True):
         """fshare file code -> direct website download URL."""
+        if self.pending or self.pending_otp:
+            raise (OtpRequired if self.pending_otp else CaptchaRequired)("Fshare login is waiting for your answer (toolbar → Fshare: log in)")
         file_url = "%s/file/%s" % (BASE, code)
         if not self.csrf or not self.logged_in:
             _, page, _ = self._curl("GET", file_url, follow=True)
@@ -318,7 +392,8 @@ class FshareQueue:
         return {"queued": len(self.q) + (1 if self.current else 0), "current": self.current, "done": self.done,
                 "configured": self.fs.configured(), "loggedIn": self.fs.logged_in, "quota": self.fs.quota,
                 "blockedUntil": int(self.fs.blocked_until * 1000) if self.fs.blocked_until > time.time() else 0,
-                "lastError": self.fs.last_error, "needsLogin": bool(self.fs.pending) or self.fs.logged_in is False,
+                "lastError": self.fs.last_error, "needsLogin": bool(self.fs.pending or self.fs.pending_otp) or self.fs.logged_in is False,
+                "needsOtp": bool(self.fs.pending_otp),
                 "events": list(self.events)[-15:]}
 
     def wake(self):
