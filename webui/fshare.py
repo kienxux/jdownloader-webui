@@ -66,6 +66,8 @@ class FshareWeb:
         self.quota = ""
         self.pending = None        # {"csrf", "captcha"} while a login captcha waits for the user
         self.pending_otp = None    # {"action", "fields", "code_field"} while an e-mail code is expected
+        self.trace = False         # log every login request to data/login_trace.log (password masked)
+        self.last_url = ""
         self._map = self._load(self.map_file, {})
 
     # ---------------------------------------------------------------- storage ---
@@ -133,7 +135,7 @@ class FshareWeb:
             hdr.close()
             cmd = ["curl", "-sS", "--compressed", "-m", "60", "-A", UA, "-b", self.jar, "-c", self.jar,
                    "-D", hdr.name, "-H", "Accept-Language: vi-VN,vi;q=0.9,en;q=0.8",
-                   "-w", "\n%{http_code}"]
+                   "-w", "\n%{http_code} %{url_effective}"]
             if follow:
                 cmd += ["-L", "--max-redirs", "5"]
             for k, v in (headers or {"Accept": "text/html,application/xhtml+xml,*/*;q=0.8"}).items():
@@ -148,8 +150,19 @@ class FshareWeb:
             finally:
                 os.unlink(hdr.name)
                 self.last = time.time()
-        body, _, code = p.stdout.decode("utf-8", "replace").rpartition("\n")
-        code = int(code or 0)
+        body, _, tail = p.stdout.decode("utf-8", "replace").rpartition("\n")
+        code_s, _, eff = tail.partition(" ")
+        code = int(code_s or 0)
+        self.last_url = eff or url
+        if self.trace:
+            safe = {k: ("***" if "password" in k.lower() else v) for k, v in (data or {}).items()}
+            try:
+                with open(os.path.join(self.dir, "login_trace.log"), "a") as f:
+                    f.write("\n===== %s %s %s\n  data: %s\n  -> HTTP %s  final URL: %s\n--- headers\n%s\n--- body (%d chars)\n%s\n" % (
+                        time.strftime("%H:%M:%S"), method, url, safe, code, eff, raw_headers.strip(), len(body), body[:60000]))
+                os.chmod(os.path.join(self.dir, "login_trace.log"), 0o600)
+            except OSError:
+                pass
         if p.returncode in (7, 35, 56) or code in (403, 412):
             self.blocked_until = time.time() + BLOCK_PAUSE
             self.last_error = "Fshare blocked the connection (curl %s, HTTP %s) - pausing 30 min" % (p.returncode, code)
@@ -172,6 +185,7 @@ class FshareWeb:
 
     # ------------------------------------------------------------------ login ---
     def login(self, answer=None):
+        self.trace = True
         c = self.cfg()
         if not (c["email"] and c["password"]):
             raise LoginRequired("Fshare e-mail/password not set (Settings → Fshare)")
@@ -205,6 +219,8 @@ class FshareWeb:
         self.pending = None
         otp = self._find_otp_form(page)
         if otp:
+            # a form without action posts back to the page it is on - NOT to /site/login (= a new login + new mail)
+            otp["action"] = urllib.parse.urljoin(self.last_url or BASE + "/", otp["action"] or self.last_url or "")
             self.pending_otp = otp
             self.logged_in = False
             self._debug(page)
@@ -216,6 +232,7 @@ class FshareWeb:
             self._debug(page)
             raise LoginRequired("Fshare login did not go through - check e-mail/password in Settings → Fshare")
         self.pending_otp = None
+        self.trace = False
         self.logged_in, self.csrf, self.last_error = True, None, ""
 
     def _debug(self, page):
@@ -249,7 +266,7 @@ class FshareWeb:
                     fields[name] = val
             if code_field:
                 action = re.search(r'action="([^"]*)"', attrs)
-                return {"action": html.unescape(action.group(1)) if action and action.group(1) else "/site/login",
+                return {"action": html.unescape(action.group(1)) if action and action.group(1) else "",
                         "fields": fields, "code_field": code_field}
         return None
 
@@ -259,11 +276,14 @@ class FshareWeb:
         o = self.pending_otp
         data = dict(o["fields"])
         data[o["code_field"]] = str(code).strip()
+        self.trace = True
         url = o["action"] if o["action"].startswith("http") else BASE + o["action"]
         _, page, _ = self._curl("POST", url, follow=True, data=data,
                                 headers={"Origin": BASE, "Referer": url, "Accept": "text/html,application/xhtml+xml,*/*;q=0.8"})
+        page_url = self.last_url or url
         otp = self._find_otp_form(page)
         if otp and not self._really_logged_in():
+            otp["action"] = urllib.parse.urljoin(page_url, otp["action"] or page_url)
             self.pending_otp = otp
             raise OtpRequired("Fshare did not accept that code - check the newest e-mail and try again")
         self._after_login_step(page)

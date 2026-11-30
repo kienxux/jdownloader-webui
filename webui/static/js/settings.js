@@ -31,7 +31,7 @@ export function fshareCaptchaDialog() {
     return html`<form onSubmit=${submit}><${ModalHead} title=${mode === "otp" ? "Fshare login – code from your e-mail" : "Fshare login – are you human?"} close=${close} />
       <div class="mb">
         ${mode === "otp"
-          ? html`<p class="small">Fshare sent a <b>one-time code to your e-mail</b>. Enter it here (only once – the login is remembered afterwards).</p>`
+          ? html`<p class="small">Fshare sent a <b>one-time code to your e-mail</b>. Use the code from the <b>newest</b> e-mail – older codes stop working.</p>`
           : html`<p class="small mute">Fshare wants this sum solved before it lets the account log in.</p>
             <div style="text-align:center;margin:10px 0">${img ? html`<img src=${img} alt="captcha" style="background:#fff;border-radius:6px;padding:4px;max-width:100%" />` : "Loading…"}</div>`}
         <div class="field"><label>${mode === "otp" ? "Code from the e-mail" : "Result"}</label>
