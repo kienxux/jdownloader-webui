@@ -1,5 +1,5 @@
 // Downloads view.
-import { html, useState, useMemo, api, batch, usePoll, Icon, openMenu, toast, errToast, confirmBox, promptBox,
+import { html, useState, useMemo, api, fsapi, batch, usePoll, Icon, openMenu, toast, errToast, confirmBox, promptBox,
   copyText, size, speed, PRIORITIES } from "./lib.js";
 import { Tree, selectionIds } from "./tree.js";
 
@@ -63,6 +63,20 @@ export function Downloads({ onAddLinks }) {
       await new Promise(r => setTimeout(r, 1200));
       await api("/downloadsV2/setEnabled", true, linkIds, packageIds);
     }, "Restarted with a new link – downloaded data is kept"),
+    fastLink: async s => {
+      const { linkIds, packageIds } = ids(s);
+      const pk = new Set(packageIds);
+      const isFs = l => /fshare\.vn\/file\/|\/\/download\d+\.fshare\.vn\//i.test(l.url || "");
+      const chosen = data.links.filter(l => (linkIds.includes(l.uuid) || pk.has(l.packageUUID)) && !l.finished && isFs(l));
+      if (!chosen.length) return toast("No unfinished Fshare downloads selected", "err");
+      const lost = chosen.reduce((a, l) => a + (l.bytesLoaded || 0), 0);
+      if (!await confirmBox("Fast Fshare link", html`<p>Get a fresh <b>website</b> link (full speed) for ${chosen.length} Fshare download(s)?</p>
+        <p class="bad">These files <b>restart from 0</b> – the ${size(lost)} downloaded so far are deleted (JDownloader cannot move progress to a new link).</p>
+        <p class="mute">Links are fetched one by one, a few seconds each.</p>`, "Get fast links")) return;
+      run(async () => { const r = await fsapi("replace", { linkIds: chosen.map(l => l.uuid) });
+        if (r.skipped?.length) toast(`${r.skipped.length} skipped (not an Fshare link we know)`, "err"); },
+        "Fetching fast Fshare links…");
+    },
     resume: s => run(() => api("/downloadsV2/resumeLinks", ids(s).linkIds, ids(s).packageIds), "Resumed"),
     unskip: s => run(() => api("/downloadsV2/unskip", ids(s).packageIds, ids(s).linkIds, null), "Unskipped"),
     check: s => run(() => api("/downloadsV2/startOnlineStatusCheck", ids(s).linkIds, ids(s).packageIds), "Online check started"),
@@ -127,6 +141,7 @@ export function Downloads({ onAddLinks }) {
       { header: `${s.size} selected` },
       { label: "Start now (force)", icon: "play", onClick: () => actions.force(s) },
       { label: "New link (keep downloaded data)", icon: "refresh", onClick: () => actions.newLink(s) },
+      { label: "Fast Fshare link (website, restarts file)", icon: "gauge", onClick: () => actions.fastLink(s) },
       { label: "Enable", icon: "check", onClick: () => actions.enable(s, true) },
       { label: "Disable", icon: "x", onClick: () => actions.enable(s, false) },
       { label: "Resume", icon: "play", onClick: () => actions.resume(s) },
@@ -187,6 +202,7 @@ export function Downloads({ onAddLinks }) {
     <b class="small">${active.size} selected</b>
     <button class="btn sm" onClick=${() => actions.force(active)}><${Icon} n="play" />Start</button>
     <button class="btn sm" onClick=${() => actions.newLink(active)} title="Disable + enable: keeps the downloaded part and fetches a new link"><${Icon} n="refresh" />New link</button>
+    <button class="btn sm" onClick=${() => actions.fastLink(active)} title="Fshare: replace with a full-speed website link (file restarts from 0)"><${Icon} n="gauge" />Fast Fshare link</button>
     <button class="btn sm" onClick=${() => actions.enable(active, true)}>Enable</button>
     <button class="btn sm" onClick=${() => actions.enable(active, false)}>Disable</button>
     <button class="btn sm" onClick=${e => { const r = e.currentTarget.getBoundingClientRect(); menu(r.left, r.bottom + 4, active); }}><${Icon} n="more" />More</button>

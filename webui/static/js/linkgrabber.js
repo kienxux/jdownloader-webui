@@ -1,5 +1,5 @@
 // Link grabber view + "Add links" dialog.
-import { html, useState, useEffect, useMemo, useRef, api, batch, usePoll, Icon, openMenu, openModal, ModalHead, toast, errToast,
+import { html, useState, useEffect, useMemo, useRef, api, fsapi, batch, usePoll, Icon, openMenu, openModal, ModalHead, toast, errToast,
   confirmBox, promptBox, copyText, size, PRIORITIES } from "./lib.js";
 import { Tree, selectionIds } from "./tree.js";
 
@@ -16,6 +16,10 @@ export function addLinksDialog(prefill = "") {
       overwritePackagizerRules: false, deepDecrypt: false });
     const [hist, setHist] = useState([]);
     const [busy, setBusy] = useState(false);
+    const [fs, setFs] = useState(null);            // Fshare website links available?
+    const [useFs, setUseFs] = useState(true);
+    useEffect(() => { fsapi("status").then(st => setFs(st.configured)).catch(() => setFs(false)); }, []);
+    const fsCount = (f.links.match(/fshare\.vn\/(file|folder)\//gi) || []).length;
     const fileRef = useRef();
     useEffect(() => { api("/linkgrabberv2/getDownloadFolderHistorySelectionBase").then(h => setHist(h || [])).catch(() => {}); }, []);
     const set = (k, v) => setF(o => ({ ...o, [k]: v }));
@@ -28,9 +32,16 @@ export function addLinksDialog(prefill = "") {
       for (const k of ["packageName", "destinationFolder", "extractPassword", "downloadPassword"]) if (f[k].trim()) q[k] = f[k].trim();
       if (f.autoExtract !== null) q.autoExtract = f.autoExtract;
       try {
-        await api("/linkgrabberv2/addLinks", q);
+        if (fs && useFs && fsCount) {
+          const { links, ...opts } = q;
+          const r = await fsapi("add", { links, opts });
+          toast(`${r.fshareFiles + r.fshareFolders} Fshare link(s) are fetched from the website one by one`
+            + (r.other ? `, ${r.other} other link(s) added` : ""), "ok");
+        } else {
+          await api("/linkgrabberv2/addLinks", q);
+          toast(f.autostart ? "Links added – downloads start after the link check" : "Links added to the link grabber", "ok");
+        }
         localStorage.setItem("jdw.add.autostart", f.autostart ? "1" : "0");
-        toast(f.autostart ? "Links added – downloads start after the link check" : "Links added to the link grabber", "ok");
         close(true);
       } catch (err) { errToast(err); setBusy(false); }
     };
@@ -61,6 +72,8 @@ export function addLinksDialog(prefill = "") {
           <div class="field"><label>Download password</label><input type="text" value=${f.downloadPassword} onInput=${e => set("downloadPassword", e.target.value)} /></div>
         </div>
         <div class="frow">
+          ${fs && fsCount ? html`<label class="check" title="Fshare links get a full-speed link from the Fshare website instead of JDownloader's (throttled) API link">
+            <input type="checkbox" checked=${useFs} onChange=${e => setUseFs(e.target.checked)} /><b>Fshare: fast website links</b> (${fsCount})</label>` : null}
           <label class="check"><input type="checkbox" checked=${f.autostart} onChange=${e => set("autostart", e.target.checked)} />Start downloads right away</label>
           <label class="check"><input type="checkbox" checked=${f.autoExtract === true} onChange=${e => set("autoExtract", e.target.checked ? true : null)} />Extract archives automatically</label>
           <label class="check"><input type="checkbox" checked=${f.overwritePackagizerRules} onChange=${e => set("overwritePackagizerRules", e.target.checked)} />Override packagizer rules</label>

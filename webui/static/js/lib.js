@@ -22,6 +22,8 @@ export async function batch(calls) {
   const res = await post("/api/batch", { calls: calls.map(([path, ...params]) => ({ path, params })) });
   return res.map(r => r && "data" in r ? r.data : undefined);
 }
+/** Fshare website-link helper endpoints: status | settings | test | add | replace */
+export const fsapi = (action, body = {}) => post("/api/fshare/" + action, body);
 export const login = pw => post("/api/login", { password: pw });
 export const logout = () => post("/api/logout", {});
 export const session = () => fetch("/api/session", { credentials: "same-origin" }).then(r => r.json());

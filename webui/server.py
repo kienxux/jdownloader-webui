@@ -237,6 +237,9 @@ class Handler(BaseHTTPRequestHandler):
             code, body = jd_call(p, params)
             return self._send(code, body)
 
+        if path.startswith("/api/fshare/"):
+            return self._fshare(path[len("/api/fshare/"):], req)
+
         if path == "/api/batch":
             # several calls in one round trip: [{"path":..,"params":[..]}, ...] -> [{data|error}, ...]
             calls = req.get("calls", [])
@@ -257,6 +260,105 @@ class Handler(BaseHTTPRequestHandler):
             return self._json(200, out)
 
         self._json(404, {"error": "not found"})
+
+    # -- Fshare website links -------------------------------------------------
+    def _fshare(self, action, req):
+        if FS is None:
+            return self._json(503, {"error": "Fshare support needs a writable data folder (WEBUI_DATA_DIR) and curl"})
+        if action == "status":
+            return self._json(200, FSQ.status())
+        if action == "settings":
+            c = FS.cfg()
+            if req.get("save"):
+                FS.set_cfg(email=req.get("email"), password=req.get("password") or None, enabled=req.get("enabled"))
+                c = FS.cfg()
+            return self._json(200, {"email": c["email"], "hasPassword": bool(c["password"]), "enabled": c["enabled"]})
+        if action in ("test", "login"):
+            # login: {answer} = the user's answer to Fshare's "not a robot" captcha
+            try:
+                if action == "login":
+                    FS.login(answer=str(req.get("answer", "")))
+                info = FS.account_info()
+                FSQ.wake()                      # links waiting for a login continue now
+                return self._json(200, info)
+            except fshare.CaptchaRequired as e:
+                return self._json(200, {"captcha": True, "error": str(e)})
+            except fshare.FshareError as e:
+                return self._json(400, {"error": str(e)})
+        if action == "captcha":
+            if not FS.pending:
+                try:
+                    FS.login()
+                    FSQ.wake()
+                    return self._json(200, {"captcha": False})
+                except fshare.CaptchaRequired:
+                    pass
+                except fshare.FshareError as e:
+                    return self._json(400, {"error": str(e)})
+            data, ctype = FS.captcha_image()
+            if not data:
+                return self._json(400, {"error": "could not load the captcha"})
+            return self._json(200, {"captcha": True, "image": "data:%s;base64,%s" % (
+                ctype.split(";")[0], base64.b64encode(data).decode())})
+        if not FS.configured():
+            return self._json(400, {"error": "Fshare is not set up (Settings → Fshare)"})
+
+        if action == "add":
+            # {links: text, opts: {...addLinks fields}} -> fshare links via website, the rest straight to JD
+            files, folders, other = fshare.split_links(req.get("links", ""))
+            opts = {k: v for k, v in (req.get("opts") or {}).items()
+                    if k in ("autostart", "priority", "packageName", "destinationFolder", "extractPassword",
+                             "downloadPassword", "autoExtract", "overwritePackagizerRules", "deepDecrypt")}
+            if other:
+                q = dict(opts, links="\n".join(other))
+                code, body = jd_call("/linkgrabberv2/addLinks", [q])
+                if code != 200:
+                    return self._send(code, body)
+            FSQ.submit([{"kind": "folder", "code": c, "opts": opts} for c in folders] +
+                       [{"kind": "add", "code": c, "opts": opts} for c in files])
+            return self._json(200, {"fshareFiles": len(files), "fshareFolders": len(folders), "other": len(other)})
+
+        if action == "replace":
+            # {linkIds: [...]} -> fresh website link for each fshare download (old partial file is dropped)
+            ids = [int(x) for x in req.get("linkIds", []) if isinstance(x, int)]
+            if not ids:
+                return self._json(400, {"error": "no downloads selected"})
+            code, body = jd_call("/downloadsV2/queryLinks", [{"url": True, "packageUUID": True, "finished": True,
+                                                              "name": True, "maxResults": -1, "startAt": 0}])
+            if code != 200:
+                return self._send(code, body)
+            links = [l for l in json.loads(body).get("data") or [] if l.get("uuid") in ids]
+            code, body = jd_call("/downloadsV2/queryPackages", [{"saveTo": True, "maxResults": -1, "startAt": 0,
+                                                                 "packageUUIDs": list({l["packageUUID"] for l in links})}])
+            pkgs = {p["uuid"]: p for p in (json.loads(body).get("data") or [])} if code == 200 else {}
+            jobs, skipped = [], []
+            for l in links:
+                c = FS.code_for(l.get("url"))
+                if not c or l.get("finished"):
+                    skipped.append(l.get("name"))
+                    continue
+                p = pkgs.get(l["packageUUID"], {})
+                jobs.append({"kind": "replace", "code": c, "name": l.get("name"), "linkId": l["uuid"],
+                             "pkgName": p.get("name"), "saveTo": p.get("saveTo")})
+            FSQ.submit(jobs)
+            return self._json(200, {"queued": len(jobs), "skipped": skipped})
+
+        return self._json(404, {"error": "not found"})
+
+
+DATA_DIR = os.environ.get("WEBUI_DATA_DIR", "/jdownloader/cfg/webui")
+FS = FSQ = None
+try:
+    import shutil
+    import fshare
+    os.makedirs(DATA_DIR, exist_ok=True)
+    if shutil.which("curl") and os.access(DATA_DIR, os.W_OK):
+        FS = fshare.FshareWeb(DATA_DIR)
+        FSQ = fshare.FshareQueue(FS, lambda p, params: jd_call(p, params))
+    else:
+        print("Fshare website links disabled: needs curl and a writable %s" % DATA_DIR, flush=True)
+except Exception as e:  # never let the optional feature break the UI
+    print("Fshare website links disabled: %s" % e, flush=True)
 
 
 def main():
