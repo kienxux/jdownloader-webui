@@ -70,7 +70,7 @@ def main():
     myjd = {}
     if email and password:
         myjd.update({"email": email, "password": password, "autoconnectenabledv2": True})
-        log("My.JDownloader login configured for %s" % email)
+        log("My.JDownloader login configured")
     if device:
         myjd["devicename"] = device
     if os.environ.get("MYJD_ENABLED", "").lower() in ("0", "false", "no"):
