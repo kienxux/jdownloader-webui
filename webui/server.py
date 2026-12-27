@@ -240,6 +240,9 @@ class Handler(BaseHTTPRequestHandler):
         if path.startswith("/api/fshare/"):
             return self._fshare(path[len("/api/fshare/"):], req)
 
+        if path.startswith("/api/alldebrid/"):
+            return self._alldebrid(path[len("/api/alldebrid/"):], req)
+
         if path == "/api/batch":
             # several calls in one round trip: [{"path":..,"params":[..]}, ...] -> [{data|error}, ...]
             calls = req.get("calls", [])
@@ -355,6 +358,74 @@ class Handler(BaseHTTPRequestHandler):
 
         return self._json(404, {"error": "not found"})
 
+    # -- AllDebrid magnets ----------------------------------------------------
+
+    def _alldebrid(self, action, req):
+        if AD is None:
+            return self._json(503, {"error": "AllDebrid support needs a writable data folder (WEBUI_DATA_DIR)"})
+        if action == "status":
+            return self._json(200, ADQ.status())
+        if action == "settings":
+            if req.get("save"):
+                AD.set_cfg(apikey=req.get("apikey") or None, enabled=req.get("enabled"), skip_dupes=req.get("skipDupes"))
+                ADQ.wake()
+            c = AD.cfg()
+            return self._json(200, {"hasKey": bool(c["apikey"]), "enabled": c["enabled"], "skipDupes": c["skipDupes"],
+                                    "history": len(AD.history)})
+        if action == "test":
+            try:
+                info = AD.user()
+                ADQ.wake()
+                return self._json(200, info)
+            except alldebrid.AllDebridError as e:
+                return self._json(400, {"error": str(e)})
+        if action == "clearHistory":
+            AD.clear_history()
+            return self._json(200, {"ok": True})
+        if action == "cancel":
+            return self._json(200, {"ok": ADQ.cancel(str(req.get("id", "")))})
+        if not AD.configured():
+            return self._json(400, {"error": "AllDebrid is not set up (Settings → AllDebrid)"})
+
+        if action == "add":
+            # {magnets: [...], opts: {...addLinks fields}, skipDupes: bool}
+            mags, _ = alldebrid.split_magnets("\n".join(str(m) for m in req.get("magnets") or []))
+            if not mags:
+                return self._json(400, {"error": "no magnet links found"})
+            opts = {k: v for k, v in (req.get("opts") or {}).items()
+                    if k in ("autostart", "priority", "packageName", "destinationFolder", "extractPassword",
+                             "downloadPassword", "autoExtract", "overwritePackagizerRules")}
+            skip = req.get("skipDupes")
+            ADQ.submit_magnets(mags, opts, AD.cfg()["skipDupes"] if skip is None else bool(skip))
+            return self._json(200, {"magnets": len(mags)})
+
+        if action == "replace":
+            # {linkIds: [...]} -> fresh AllDebrid link for each download we sent (old partial file is dropped)
+            ids = [int(x) for x in req.get("linkIds", []) if isinstance(x, int)]
+            if not ids:
+                return self._json(400, {"error": "no downloads selected"})
+            code, body = jd_call("/downloadsV2/queryLinks", [{"url": True, "packageUUID": True, "finished": True,
+                                                              "name": True, "maxResults": -1, "startAt": 0}])
+            if code != 200:
+                return self._send(code, body)
+            links = [l for l in json.loads(body).get("data") or [] if l.get("uuid") in ids]
+            code, body = jd_call("/downloadsV2/queryPackages", [{"saveTo": True, "maxResults": -1, "startAt": 0,
+                                                                 "packageUUIDs": list({l["packageUUID"] for l in links})}])
+            pkgs = {p["uuid"]: p for p in (json.loads(body).get("data") or [])} if code == 200 else {}
+            items, skipped = [], []
+            for l in links:
+                src = AD.source_for(l.get("url"))
+                if not src or l.get("finished"):
+                    skipped.append(l.get("name"))
+                    continue
+                p = pkgs.get(l["packageUUID"], {})
+                items.append({"source": src, "name": l.get("name"), "linkId": l["uuid"],
+                              "pkgName": p.get("name"), "saveTo": p.get("saveTo")})
+            ADQ.submit_replace(items)
+            return self._json(200, {"queued": len(items), "skipped": skipped})
+
+        return self._json(404, {"error": "not found"})
+
 
 DATA_DIR = os.environ.get("WEBUI_DATA_DIR", "/jdownloader/cfg/webui")
 FS = FSQ = None
@@ -369,6 +440,19 @@ try:
         print("Fshare website links disabled: needs curl and a writable %s" % DATA_DIR, flush=True)
 except Exception as e:  # never let the optional feature break the UI
     print("Fshare website links disabled: %s" % e, flush=True)
+
+
+AD = ADQ = None
+try:
+    import alldebrid
+    os.makedirs(DATA_DIR, exist_ok=True)
+    if os.access(DATA_DIR, os.W_OK):
+        AD = alldebrid.AllDebrid(DATA_DIR)
+        ADQ = alldebrid.AllDebridQueue(AD, lambda p, params: jd_call(p, params))
+    else:
+        print("AllDebrid magnets disabled: needs a writable %s" % DATA_DIR, flush=True)
+except Exception as e:  # never let the optional feature break the UI
+    print("AllDebrid magnets disabled: %s" % e, flush=True)
 
 
 def main():

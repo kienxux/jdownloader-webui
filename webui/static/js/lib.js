@@ -24,6 +24,9 @@ export async function batch(calls) {
 }
 /** Fshare website-link helper endpoints: status | settings | test | add | replace */
 export const fsapi = (action, body = {}) => post("/api/fshare/" + action, body);
+/** AllDebrid magnet endpoints: status | settings | test | add | replace | cancel | clearHistory */
+export const adapi = (action, body = {}) => post("/api/alldebrid/" + action, body);
+export const MAGNET_RE = /magnet:\?[^\s<>"']+/gi;
 export const login = pw => post("/api/login", { password: pw });
 export const logout = () => post("/api/logout", {});
 export const session = () => fetch("/api/session", { credentials: "same-origin" }).then(r => r.json());

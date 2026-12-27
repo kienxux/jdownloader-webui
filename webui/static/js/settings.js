@@ -1,5 +1,5 @@
 // Settings view: curated basic settings, full advanced settings editor, extensions.
-import { html, useState, useEffect, useRef, api, fsapi, Icon, toast, errToast, Switch, size, openModal, ModalHead } from "./lib.js";
+import { html, useState, useEffect, useRef, api, fsapi, adapi, Icon, toast, errToast, confirmBox, Switch, size, openModal, ModalHead } from "./lib.js";
 
 /** Fshare asks a "not a robot" sum at login: show it, the user answers, we log in. Resolves with account info or undefined. */
 export function fshareCaptchaDialog() {
@@ -74,6 +74,48 @@ function Fshare() {
         : html`<small>${info.type || "?"} · valid until ${info.expires || "?"} · today used ${info.quota || "?"}</small>` : html`<small>Test the login and see today's download quota</small>`}</div>
       <div class="v" style="display:flex;gap:8px"><button class="btn pri" disabled=${busy} onClick=${save}>Save</button>
         <button class="btn" disabled=${busy} onClick=${test}><${Icon} n="check" />Test login</button></div><div /></div>
+  </div>`;
+}
+
+// AllDebrid: magnet links -> AllDebrid -> normal download links -> JDownloader.
+function AllDebrid() {
+  const [s, setS] = useState(null), [key, setKey] = useState(""), [info, setInfo] = useState(null), [busy, setBusy] = useState(false);
+  useEffect(() => { adapi("settings").then(setS).catch(e => setS({ error: e.message })); }, []);
+  if (!s) return html`<div class="card empty">Loading…</div>`;
+  if (s.error) return html`<div class="card"><h3>AllDebrid</h3><div class="set"><div class="k bad">${s.error}</div></div></div>`;
+  const save = async () => {
+    setBusy(true);
+    try { setS(await adapi("settings", { save: true, apikey: key.trim(), enabled: s.enabled, skipDupes: s.skipDupes })); setKey(""); toast("Saved", "ok"); }
+    catch (e) { errToast(e); } finally { setBusy(false); }
+  };
+  const test = async () => {
+    setBusy(true); setInfo(null);
+    try { setInfo(await adapi("test")); } catch (e) { setInfo({ error: e.message }); } finally { setBusy(false); }
+  };
+  const clear = async () => {
+    if (!await confirmBox("Clear history", html`<p>Forget the ${s.history} file(s) added from magnets?</p>
+      <p class="mute">They are then only skipped while they are still in JDownloader's lists.</p>`, "Clear")) return;
+    try { await adapi("clearHistory"); setS({ ...s, history: 0 }); toast("History cleared", "ok"); } catch (e) { errToast(e); }
+  };
+  return html`<div class="card"><h3>AllDebrid – magnet links</h3>
+    <div class="set"><div class="k">How it works<small>JDownloader cannot download torrents. Magnet links you add here go to <b>AllDebrid</b>;
+      when AllDebrid has the files, their download links are added to JDownloader automatically (the toolbar shows progress).
+      If a magnet gets updated with more files, add the new magnet – only files you do not have yet are added.</small></div><div /><div /></div>
+    <div class="set"><div class="k">Use AllDebrid for magnets</div>
+      <div class="v"><${Switch} checked=${s.enabled} onChange=${on => setS({ ...s, enabled: on })} /></div><div /></div>
+    <div class="set"><div class="k">API key<small>${s.hasKey ? "saved – leave empty to keep it" : html`create one at <a href="https://alldebrid.com/apikeys/" target="_blank" rel="noopener noreferrer">alldebrid.com/apikeys</a>`}</small></div>
+      <div class="v"><input type="password" autocomplete="off" placeholder=${s.hasKey ? "••••••••" : ""} value=${key} onInput=${e => setKey(e.target.value)} /></div><div /></div>
+    <div class="set"><div class="k">Only new files<small>Default for the Add links dialog: skip files (same name + size) that are already in JDownloader
+      or were added from a magnet before</small></div>
+      <div class="v"><${Switch} checked=${s.skipDupes} onChange=${on => setS({ ...s, skipDupes: on })} /></div><div /></div>
+    <div class="set"><div class="k">Added files history<small>${s.history} file(s) remembered – also skipped after you remove them from JDownloader</small></div>
+      <div class="v"><button class="btn" disabled=${!s.history} onClick=${clear}><${Icon} n="trash" />Clear history</button></div><div /></div>
+    <div class="set"><div class="k">Account
+      ${info ? info.error ? html`<small class="bad">${info.error}</small>`
+        : html`<small>${info.username} · ${info.premium ? `premium until ${info.premiumUntil ? new Date(info.premiumUntil).toLocaleDateString() : "?"}` : html`<span class="bad">not premium</span>`}</small>`
+        : html`<small>Check the API key</small>`}</div>
+      <div class="v" style="display:flex;gap:8px"><button class="btn pri" disabled=${busy} onClick=${save}>Save</button>
+        <button class="btn" disabled=${busy || !s.hasKey} onClick=${test}><${Icon} n="check" />Test</button></div><div /></div>
   </div>`;
 }
 
@@ -217,8 +259,8 @@ export function Settings() {
   const [tab, setTab] = useState(localStorage.getItem("jdw.set.tab") || "basic");
   const go = t => { setTab(t); localStorage.setItem("jdw.set.tab", t); };
   return html`<div class="tabs2">
-      ${[["basic", "Basic"], ["fshare", "Fshare"], ["advanced", "Advanced"], ["ext", "Extensions"]].map(([k, l]) =>
+      ${[["basic", "Basic"], ["fshare", "Fshare"], ["alldebrid", "AllDebrid"], ["advanced", "Advanced"], ["ext", "Extensions"]].map(([k, l]) =>
         html`<button class="btn ${tab === k ? "on" : ""}" onClick=${() => go(k)}>${l}</button>`)}
     </div>
-    ${tab === "basic" ? html`<${Basic} />` : tab === "fshare" ? html`<${Fshare} />` : tab === "advanced" ? html`<${Advanced} />` : html`<${Extensions} />`}`;
+    ${tab === "basic" ? html`<${Basic} />` : tab === "fshare" ? html`<${Fshare} />` : tab === "alldebrid" ? html`<${AllDebrid} />` : tab === "advanced" ? html`<${Advanced} />` : html`<${Extensions} />`}`;
 }

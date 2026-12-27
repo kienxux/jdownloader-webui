@@ -1,5 +1,5 @@
 // App shell: login, top bar with global controls, navigation.
-import { html, render, useState, useEffect, api, fsapi, usePoll, Icon, Toasts, ModalHost, MenuHost, openMenu, openModal, ModalHead,
+import { html, render, useState, useEffect, api, fsapi, adapi, usePoll, Icon, Toasts, ModalHost, MenuHost, openMenu, openModal, ModalHead,
   toast, errToast, promptBox, session, login, setAuthLostHandler, speed, size } from "./lib.js";
 import { Downloads } from "./downloads.js";
 import { Linkgrabber, addLinksDialog } from "./linkgrabber.js";
@@ -45,6 +45,41 @@ function FshareBadge() {
     title="Fshare website links">${st.queued ? html`<${Icon} n="refresh" />Fshare: ${st.queued} left` : html`<${Icon} n="info" />Fshare: ${errs.length || 1} problem(s)`}</button>`;
 }
 
+// AllDebrid magnet details: magnets AllDebrid is still fetching (cancel), recent results.
+// (a real component: hooks directly inside an openModal render function would share ModalHost's hook slots)
+function AllDebridLog({ st, close }) {
+  const [s, setS] = useState(st);
+  usePoll(async () => { try { setS(await adapi("status")); } catch {} }, 3000);
+  const cancel = async id => { try { await adapi("cancel", { id }); setS(await adapi("status")); } catch (e) { errToast(e); } };
+  return html`<${ModalHead} title="AllDebrid magnets" close=${close} />
+    <div class="mb">
+      ${s.authOk === false ? html`<p class="bad">${s.lastError} – check Settings → AllDebrid</p>` : null}
+      ${s.jobs.map(j => html`<div class="set" key=${j.id}><div class="k">${j.name}
+          <small>${j.kind === "replace" ? "fresh link" : j.detail}${j.state === "waiting" && j.progress ? ` · ${j.progress}%` : ""}</small></div>
+        <div class="v"><button class="btn sm" title="Stop waiting for this magnet" onClick=${() => cancel(j.id)}><${Icon} n="x" /></button></div><div /></div>`)}
+      ${s.events.slice().reverse().map(e => html`<div class="small ${e.kind === "error" ? "bad" : e.kind === "ok" ? "" : "mute"}">
+        ${new Date(e.ts).toLocaleTimeString()} · ${e.msg}</div>`)}</div>`;
+}
+
+// AllDebrid magnet worker in the toolbar: progress, problems, "done" until looked at.
+function AllDebridBadge() {
+  const [st, setSt] = useState(null);
+  const [seen, setSeen] = useState(() => Number(localStorage.getItem("jdw.ad.seen") || 0));
+  usePoll(async () => { try { setSt(await adapi("status")); } catch { setSt(null); } }, 4000);
+  if (!st || !st.configured) return null;
+  const errs = st.events.filter(e => e.kind === "error" && e.ts > seen);
+  const news = st.events.filter(e => e.kind === "ok" && e.ts > seen);
+  if (!st.jobs.length && !errs.length && !news.length) return null;
+  const show = () => {
+    const now = Date.now(); setSeen(now); localStorage.setItem("jdw.ad.seen", String(now));
+    openModal(close => html`<${AllDebridLog} st=${st} close=${close} />`, { wide: true });
+  };
+  const label = st.jobs.length ? html`<${Icon} n="refresh" />AllDebrid: ${st.jobs.length} magnet(s)`
+    : errs.length ? html`<${Icon} n="info" />AllDebrid: ${errs.length} problem(s)` : html`<${Icon} n="check" />AllDebrid: done`;
+  return html`<button class="btn sm" style=${errs.length || st.authOk === false ? "border-color:var(--bad)" : "border-color:var(--acc)"}
+    onClick=${show} title="AllDebrid magnets">${label}</button>`;
+}
+
 function Toolbar({ st, refresh }) {
   const t = async (path, msg) => { try { await api(path); msg && toast(msg, "ok"); refresh(); } catch (e) { errToast(e); } };
   const running = st?.state === "RUNNING_STATE" || st?.running;
@@ -79,6 +114,7 @@ function Toolbar({ st, refresh }) {
     <button class="btn ${st?.reconnect ? "on" : ""}" title="Automatic reconnect" onClick=${() => t("/toolbar/toggleAutomaticReconnect")}><${Icon} n="wifi" /><span class="hide-md">Auto reconnect</span></button>
     <span class="spacer" />
     <${FshareBadge} />
+    <${AllDebridBadge} />
     <button class="btn pri" onClick=${() => addLinksDialog()}><${Icon} n="plus" />Add links</button>
   </div>`;
 }
@@ -100,7 +136,7 @@ function Shell({ sess }) {
     const onPaste = e => {
       if (e.target.closest && e.target.closest("input,textarea,[contenteditable]")) return;
       const text = (e.clipboardData || window.clipboardData).getData("text");
-      if (text && /[a-z][a-z0-9+.-]*:\/\//i.test(text)) { e.preventDefault(); addLinksDialog(text); }
+      if (text && /[a-z][a-z0-9+.-]*:\/\/|magnet:\?/i.test(text)) { e.preventDefault(); addLinksDialog(text); }
     };
     window.addEventListener("paste", onPaste); return () => window.removeEventListener("paste", onPaste);
   }, []);

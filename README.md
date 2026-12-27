@@ -29,6 +29,8 @@ link containers, archive extraction, …). The web UI is a frontend for all of t
 - **System** – version, uptime, memory, disk space, extraction queue, update check, update & restart, restart, reconnect.
 - Light / dark theme (follows your system), responsive layout for phones.
 - **Fshare.vn fast links (optional extra)** – see [below](#fshare-fast-links-optional).
+- **Magnet links via AllDebrid (optional extra)** – paste a magnet, get the files in JDownloader; only new
+  files when a magnet is updated – see [below](#magnet-links-via-alldebrid-optional).
 - Optional password login (or put it behind your own auth proxy). JDownloader's API stays inside the container.
 
 ## Quick start
@@ -57,7 +59,7 @@ itself once (about a minute).
 | `MYJD_EMAIL`, `MYJD_PASSWORD` (or `*_FILE`) | – | Optional: also connect to My.JDownloader. |
 | `MYJD_DEVICE_NAME` | – | Optional My.JDownloader device name. |
 | `MYJD_ENABLED` | – | `false` disconnects from My.JDownloader. |
-| `WEBUI_DATA_DIR` | `/jdownloader/cfg/webui` | Where the web UI keeps its own state (Fshare login, cookies, link map). |
+| `WEBUI_DATA_DIR` | `/jdownloader/cfg/webui` | Where the web UI keeps its own state (Fshare login, cookies, AllDebrid key, link maps, history). |
 | `WEBUI_FSHARE_TRACE` | `false` | Debug only: log Fshare login requests and pages to `WEBUI_DATA_DIR/login_trace.log`. |
 | `JD_API_LOCALHOST_ONLY` | `true` | Keep JDownloader's own API on 127.0.0.1 (recommended). |
 
@@ -100,6 +102,28 @@ If you enter your Fshare VIP login under **Settings → Fshare**, the UI logs in
 - For a download that is already running slowly, use **Fast Fshare link** in its menu (the partial file is
   restarted, progress is not kept).
 - Credentials and cookies are stored in `WEBUI_DATA_DIR` with mode 600. Without a login the feature is inactive.
+
+## Magnet links via AllDebrid (optional)
+
+JDownloader cannot download torrents. Enter your AllDebrid API key under **Settings → AllDebrid**
+(create one at [alldebrid.com/apikeys](https://alldebrid.com/apikeys/)) and paste magnet links into **Add links**
+like any other link:
+
+1. the magnet is sent to AllDebrid (cached torrents are ready at once, others are downloaded by AllDebrid first –
+   the toolbar shows progress, and waiting magnets survive a container restart),
+2. when AllDebrid has the files, they are unlocked into normal download links,
+3. those links are added to JDownloader (package = torrent name; with a download folder set, the torrent's
+   sub folders are kept).
+
+**Updated magnets / no duplicates.** A magnet that gets updated (e.g. a season pack with a new episode) is a new
+magnet containing the old files too. With **Only new files** (default on), each file is compared by
+**name + size** with JDownloader's download list, the link grabber and a history of files already sent from
+magnets – only the new ones are added. The history keeps files skipped even after you remove them from
+JDownloader; clear it under Settings → AllDebrid.
+
+- AllDebrid download links expire after a while. If a queued download fails because of that, use
+  **Fresh AllDebrid link** in its menu (the file restarts from 0).
+- The API key, history and job list are stored in `WEBUI_DATA_DIR` with mode 600.
 
 ## How it works
 

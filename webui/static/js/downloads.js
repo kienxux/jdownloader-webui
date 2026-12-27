@@ -1,5 +1,5 @@
 // Downloads view.
-import { html, useState, useMemo, api, fsapi, batch, usePoll, Icon, openMenu, toast, errToast, confirmBox, promptBox,
+import { html, useState, useMemo, api, fsapi, adapi, batch, usePoll, Icon, openMenu, toast, errToast, confirmBox, promptBox,
   copyText, size, speed, PRIORITIES } from "./lib.js";
 import { Tree, selectionIds } from "./tree.js";
 
@@ -77,6 +77,18 @@ export function Downloads({ onAddLinks }) {
         if (r.skipped?.length) toast(`${r.skipped.length} skipped (not an Fshare link we know)`, "err"); },
         "Fetching fast Fshare links…");
     },
+    adLink: async s => {
+      const { linkIds, packageIds } = ids(s);
+      const pk = new Set(packageIds);
+      const chosen = data.links.filter(l => (linkIds.includes(l.uuid) || pk.has(l.packageUUID)) && !l.finished);
+      if (!chosen.length) return toast("No unfinished downloads selected", "err");
+      const lost = chosen.reduce((a, l) => a + (l.bytesLoaded || 0), 0);
+      if (!await confirmBox("Fresh AllDebrid link", html`<p>Unlock a new AllDebrid link for ${chosen.length} download(s) that came from a magnet (use it when the old link expired)?</p>
+        <p class="bad">These files <b>restart from 0</b> – the ${size(lost)} downloaded so far are deleted.</p>`, "Get fresh links")) return;
+      run(async () => { const r = await adapi("replace", { linkIds: chosen.map(l => l.uuid) });
+        if (r.skipped?.length) toast(`${r.skipped.length} skipped (not added from a magnet)`, "err"); },
+        "Fetching fresh AllDebrid links…");
+    },
     resume: s => run(() => api("/downloadsV2/resumeLinks", ids(s).linkIds, ids(s).packageIds), "Resumed"),
     unskip: s => run(() => api("/downloadsV2/unskip", ids(s).packageIds, ids(s).linkIds, null), "Unskipped"),
     check: s => run(() => api("/downloadsV2/startOnlineStatusCheck", ids(s).linkIds, ids(s).packageIds), "Online check started"),
@@ -142,6 +154,7 @@ export function Downloads({ onAddLinks }) {
       { label: "Start now (force)", icon: "play", onClick: () => actions.force(s) },
       { label: "New link (keep downloaded data)", icon: "refresh", onClick: () => actions.newLink(s) },
       { label: "Fast Fshare link (website, restarts file)", icon: "gauge", onClick: () => actions.fastLink(s) },
+      { label: "Fresh AllDebrid link (magnet, restarts file)", icon: "link", onClick: () => actions.adLink(s) },
       { label: "Enable", icon: "check", onClick: () => actions.enable(s, true) },
       { label: "Disable", icon: "x", onClick: () => actions.enable(s, false) },
       { label: "Resume", icon: "play", onClick: () => actions.resume(s) },

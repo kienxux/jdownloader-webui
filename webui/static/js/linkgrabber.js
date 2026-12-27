@@ -1,5 +1,5 @@
 // Link grabber view + "Add links" dialog.
-import { html, useState, useEffect, useMemo, useRef, api, fsapi, batch, usePoll, Icon, openMenu, openModal, ModalHead, toast, errToast,
+import { html, useState, useEffect, useMemo, useRef, api, fsapi, adapi, MAGNET_RE, batch, usePoll, Icon, openMenu, openModal, ModalHead, toast, errToast,
   confirmBox, promptBox, copyText, size, PRIORITIES } from "./lib.js";
 import { Tree, selectionIds } from "./tree.js";
 
@@ -20,6 +20,10 @@ export function addLinksDialog(prefill = "") {
     const [useFs, setUseFs] = useState(true);
     useEffect(() => { fsapi("status").then(st => setFs(st.configured)).catch(() => setFs(false)); }, []);
     const fsCount = (f.links.match(/fshare\.vn\/(file|folder)\//gi) || []).length;
+    const [ad, setAd] = useState(null);            // AllDebrid set up? {skipDupes}
+    const [useAd, setUseAd] = useState(true), [skipDupes, setSkipDupes] = useState(true);
+    useEffect(() => { adapi("settings").then(s => { setAd(s.hasKey && s.enabled); setSkipDupes(s.skipDupes); }).catch(() => setAd(false)); }, []);
+    const magnets = [...new Set(f.links.match(MAGNET_RE) || [])];
     const fileRef = useRef();
     useEffect(() => { api("/linkgrabberv2/getDownloadFolderHistorySelectionBase").then(h => setHist(h || [])).catch(() => {}); }, []);
     const set = (k, v) => setF(o => ({ ...o, [k]: v }));
@@ -32,14 +36,25 @@ export function addLinksDialog(prefill = "") {
       for (const k of ["packageName", "destinationFolder", "extractPassword", "downloadPassword"]) if (f[k].trim()) q[k] = f[k].trim();
       if (f.autoExtract !== null) q.autoExtract = f.autoExtract;
       try {
-        if (fs && useFs && fsCount) {
+        const msgs = [];
+        if (magnets.length) {
+          if (!ad || !useAd) { setBusy(false); return toast(ad ? "Turn on AllDebrid for the magnet links – JDownloader cannot download torrents"
+            : "Magnet links need AllDebrid (Settings → AllDebrid) – JDownloader cannot download torrents", "err"); }
+          const { links, deepDecrypt, ...opts } = q;
+          await adapi("add", { magnets, opts, skipDupes });
+          msgs.push(`${magnets.length} magnet(s) sent to AllDebrid – files are added when AllDebrid has them`);
+          q.links = links.replace(MAGNET_RE, " ");
+        }
+        const rest = !magnets.length || q.links.split(/\s+/).some(x => /^[a-z][a-z0-9+.-]*:\/\//i.test(x));
+        if (!rest) { toast(msgs.join(", "), "ok"); }
+        else if (fs && useFs && fsCount) {
           const { links, ...opts } = q;
           const r = await fsapi("add", { links, opts });
-          toast(`${r.fshareFiles + r.fshareFolders} Fshare link(s) are fetched from the website one by one`
-            + (r.other ? `, ${r.other} other link(s) added` : ""), "ok");
+          toast([...msgs, `${r.fshareFiles + r.fshareFolders} Fshare link(s) are fetched from the website one by one`
+            + (r.other ? `, ${r.other} other link(s) added` : "")].join(", "), "ok");
         } else {
           await api("/linkgrabberv2/addLinks", q);
-          toast(f.autostart ? "Links added – downloads start after the link check" : "Links added to the link grabber", "ok");
+          toast([...msgs, f.autostart ? "Links added – downloads start after the link check" : "Links added to the link grabber"].join(", "), "ok");
         }
         localStorage.setItem("jdw.add.autostart", f.autostart ? "1" : "0");
         close(true);
@@ -52,12 +67,12 @@ export function addLinksDialog(prefill = "") {
       try { await api("/linkgrabberv2/addContainer", ext, b64); toast(`Container ${file.name} added`, "ok"); close(true); }
       catch (err) { errToast(err); }
     };
-    const count = f.links.split(/\s+/).filter(x => /^[a-z][a-z0-9+.-]*:\/\//i.test(x)).length;
+    const count = f.links.split(/\s+/).filter(x => /^[a-z][a-z0-9+.-]*:\/\//i.test(x)).length + magnets.length;
     return html`<form onSubmit=${submit}>
       <${ModalHead} title="Add links" close=${close} />
       <div class="mb">
         <div class="field"><label>Links ${count ? html`<span class="faint">(${count} found)</span>` : ""}</label>
-          <textarea rows="7" autofocus placeholder="https://www.fshare.vn/file/…  (one or more links, any text with links works)"
+          <textarea rows="7" autofocus placeholder="https://www.fshare.vn/file/…  magnet:?xt=…  (one or more links, any text with links works)"
             value=${f.links} onInput=${e => set("links", e.target.value)} /></div>
         <div class="frow">
           <div class="field"><label>Package name</label><input type="text" placeholder="automatic" value=${f.packageName} onInput=${e => set("packageName", e.target.value)} /></div>
@@ -74,6 +89,11 @@ export function addLinksDialog(prefill = "") {
         <div class="frow">
           ${fs && fsCount ? html`<label class="check" title="Fshare links get a full-speed link from the Fshare website instead of JDownloader's (throttled) API link">
             <input type="checkbox" checked=${useFs} onChange=${e => setUseFs(e.target.checked)} /><b>Fshare: fast website links</b> (${fsCount})</label>` : null}
+          ${magnets.length ? ad ? html`<label class="check" title="Magnets are fetched by AllDebrid; its download links are added here when ready">
+              <input type="checkbox" checked=${useAd} onChange=${e => setUseAd(e.target.checked)} /><b>AllDebrid: magnets</b> (${magnets.length})</label>
+            <label class="check" title="Files (same name + size) that are already in JDownloader or were added from a magnet before are left out">
+              <input type="checkbox" checked=${skipDupes} disabled=${!useAd} onChange=${e => setSkipDupes(e.target.checked)} />Only new files from the magnet</label>`
+            : ad === false ? html`<span class="small bad">${magnets.length} magnet link(s): set up AllDebrid in Settings first</span>` : null : null}
           <label class="check"><input type="checkbox" checked=${f.autostart} onChange=${e => set("autostart", e.target.checked)} />Start downloads right away</label>
           <label class="check"><input type="checkbox" checked=${f.autoExtract === true} onChange=${e => set("autoExtract", e.target.checked ? true : null)} />Extract archives automatically</label>
           <label class="check"><input type="checkbox" checked=${f.overwritePackagizerRules} onChange=${e => set("overwritePackagizerRules", e.target.checked)} />Override packagizer rules</label>
