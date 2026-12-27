@@ -21,6 +21,7 @@ COPY docker/entrypoint.sh /entrypoint.sh
 RUN chmod 0755 /entrypoint.sh && chmod -R a+rX /webui && find /webui -name '__pycache__' -prune -exec rm -rf {} +
 
 ENV WEBUI_PORT=5800 \
+    WEBUI_VERSION="${VERSION}" \
     DOWNLOAD_DIR=/downloads \
     JAVA_OPTIONS="-Xms64m -Xmx1g" \
     UMASK=0002 \

@@ -28,7 +28,7 @@ import urllib.parse
 import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-VERSION = "0.1.0"
+VERSION = os.environ.get("WEBUI_VERSION", "dev").lstrip("v")
 JD_API = os.environ.get("JD_API", "http://127.0.0.1:3128").rstrip("/")
 PORT = int(os.environ.get("WEBUI_PORT", "5800"))
 STATIC = os.path.join(os.path.dirname(os.path.abspath(__file__)), "static")
