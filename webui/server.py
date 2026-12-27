@@ -237,9 +237,6 @@ class Handler(BaseHTTPRequestHandler):
             code, body = jd_call(p, params)
             return self._send(code, body)
 
-        if path.startswith("/api/fshare/"):
-            return self._fshare(path[len("/api/fshare/"):], req)
-
         if path.startswith("/api/alldebrid/"):
             return self._alldebrid(path[len("/api/alldebrid/"):], req)
 
@@ -263,100 +260,6 @@ class Handler(BaseHTTPRequestHandler):
             return self._json(200, out)
 
         self._json(404, {"error": "not found"})
-
-    # -- Fshare website links -------------------------------------------------
-    def _fshare(self, action, req):
-        if FS is None:
-            return self._json(503, {"error": "Fshare support needs a writable data folder (WEBUI_DATA_DIR) and curl"})
-        if action == "status":
-            return self._json(200, FSQ.status())
-        if action == "settings":
-            c = FS.cfg()
-            if req.get("save"):
-                FS.set_cfg(email=req.get("email"), password=req.get("password") or None, enabled=req.get("enabled"))
-                c = FS.cfg()
-            return self._json(200, {"email": c["email"], "hasPassword": bool(c["password"]), "enabled": c["enabled"]})
-        if action in ("test", "login", "otp"):
-            # login: {answer} = captcha sum; otp: {code} = code Fshare e-mailed
-            try:
-                if action == "login":
-                    FS.login(answer=str(req.get("answer", "")))
-                elif action == "otp":
-                    FS.submit_otp(req.get("code", ""))
-                elif FS.pending_otp:
-                    return self._json(200, {"otp": True, "error": "Enter the code Fshare e-mailed you"})
-                info = FS.account_info()
-                FSQ.wake()                      # links waiting for a login continue now
-                return self._json(200, info)
-            except fshare.CaptchaRequired as e:
-                return self._json(200, {"captcha": True, "error": str(e)})
-            except fshare.OtpRequired as e:
-                return self._json(200, {"otp": True, "error": str(e)})
-            except fshare.FshareError as e:
-                return self._json(400, {"error": str(e)})
-        if action == "captcha":
-            if FS.pending_otp:
-                return self._json(200, {"otp": True})
-            if not FS.pending:
-                try:
-                    FS.login()
-                    FSQ.wake()
-                    return self._json(200, {"captcha": False})
-                except fshare.CaptchaRequired:
-                    pass
-                except fshare.OtpRequired:
-                    return self._json(200, {"otp": True})
-                except fshare.FshareError as e:
-                    return self._json(400, {"error": str(e)})
-            data, ctype = FS.captcha_image()
-            if not data:
-                return self._json(400, {"error": "could not load the captcha"})
-            return self._json(200, {"captcha": True, "image": "data:%s;base64,%s" % (
-                ctype.split(";")[0], base64.b64encode(data).decode())})
-        if not FS.configured():
-            return self._json(400, {"error": "Fshare is not set up (Settings → Fshare)"})
-
-        if action == "add":
-            # {links: text, opts: {...addLinks fields}} -> fshare links via website, the rest straight to JD
-            files, folders, other = fshare.split_links(req.get("links", ""))
-            opts = {k: v for k, v in (req.get("opts") or {}).items()
-                    if k in ("autostart", "priority", "packageName", "destinationFolder", "extractPassword",
-                             "downloadPassword", "autoExtract", "overwritePackagizerRules", "deepDecrypt")}
-            if other:
-                q = dict(opts, links="\n".join(other))
-                code, body = jd_call("/linkgrabberv2/addLinks", [q])
-                if code != 200:
-                    return self._send(code, body)
-            FSQ.submit([{"kind": "folder", "code": c, "opts": opts} for c in folders] +
-                       [{"kind": "add", "code": c, "opts": opts} for c in files])
-            return self._json(200, {"fshareFiles": len(files), "fshareFolders": len(folders), "other": len(other)})
-
-        if action == "replace":
-            # {linkIds: [...]} -> fresh website link for each fshare download (old partial file is dropped)
-            ids = [int(x) for x in req.get("linkIds", []) if isinstance(x, int)]
-            if not ids:
-                return self._json(400, {"error": "no downloads selected"})
-            code, body = jd_call("/downloadsV2/queryLinks", [{"url": True, "packageUUID": True, "finished": True,
-                                                              "name": True, "maxResults": -1, "startAt": 0}])
-            if code != 200:
-                return self._send(code, body)
-            links = [l for l in json.loads(body).get("data") or [] if l.get("uuid") in ids]
-            code, body = jd_call("/downloadsV2/queryPackages", [{"saveTo": True, "maxResults": -1, "startAt": 0,
-                                                                 "packageUUIDs": list({l["packageUUID"] for l in links})}])
-            pkgs = {p["uuid"]: p for p in (json.loads(body).get("data") or [])} if code == 200 else {}
-            jobs, skipped = [], []
-            for l in links:
-                c = FS.code_for(l.get("url"))
-                if not c or l.get("finished"):
-                    skipped.append(l.get("name"))
-                    continue
-                p = pkgs.get(l["packageUUID"], {})
-                jobs.append({"kind": "replace", "code": c, "name": l.get("name"), "linkId": l["uuid"],
-                             "pkgName": p.get("name"), "saveTo": p.get("saveTo")})
-            FSQ.submit(jobs)
-            return self._json(200, {"queued": len(jobs), "skipped": skipped})
-
-        return self._json(404, {"error": "not found"})
 
     # -- AllDebrid magnets ----------------------------------------------------
 
@@ -384,11 +287,26 @@ class Handler(BaseHTTPRequestHandler):
             return self._json(200, {"ok": True})
         if action == "cancel":
             return self._json(200, {"ok": ADQ.cancel(str(req.get("id", "")))})
+        if action == "watches":
+            return self._json(200, {"watches": ADW.list()})
+        if action in ("watchUpdate", "watchRemove", "watchCheck"):
+            wid = str(req.get("id", ""))
+            try:
+                if action == "watchRemove":
+                    return self._json(200, {"ok": ADW.remove(wid)})
+                if action == "watchCheck":
+                    return self._json(200, {"result": ADW.check(wid)})
+                ADW.update(wid, paused=req.get("paused"), every=req.get("every"), flt=req.get("filter"))
+                return self._json(200, {"ok": True})
+            except alldebrid.AllDebridError as e:
+                return self._json(400, {"error": str(e)})
+
         if not AD.configured():
             return self._json(400, {"error": "AllDebrid is not set up (Settings → AllDebrid)"})
 
         if action == "add":
-            # {magnets: [...], opts: {...addLinks fields}, skipDupes: bool}
+            # {magnets: [...], opts: {...addLinks fields}, skipDupes: bool,
+            #  watch: {url, every, filter}  -> also keep watching that page for new magnets}
             mags, _ = alldebrid.split_magnets("\n".join(str(m) for m in req.get("magnets") or []))
             if not mags:
                 return self._json(400, {"error": "no magnet links found"})
@@ -396,8 +314,16 @@ class Handler(BaseHTTPRequestHandler):
                     if k in ("autostart", "priority", "packageName", "destinationFolder", "extractPassword",
                              "downloadPassword", "autoExtract", "overwritePackagizerRules")}
             skip = req.get("skipDupes")
+            out = {"magnets": len(mags)}
+            watch = req.get("watch")
+            if isinstance(watch, dict):
+                # first: the page must be readable and show magnets, otherwise nothing is added
+                try:
+                    w, out["watch"] = ADW.add(watch.get("url"), opts, watch.get("every"), watch.get("filter") or "", mags)
+                except alldebrid.AllDebridError as e:
+                    return self._json(400, {"error": "Watch: %s" % e})
             ADQ.submit_magnets(mags, opts, AD.cfg()["skipDupes"] if skip is None else bool(skip))
-            return self._json(200, {"magnets": len(mags)})
+            return self._json(200, out)
 
         if action == "replace":
             # {linkIds: [...]} -> fresh AllDebrid link for each download we sent (old partial file is dropped)
@@ -428,27 +354,14 @@ class Handler(BaseHTTPRequestHandler):
 
 
 DATA_DIR = os.environ.get("WEBUI_DATA_DIR", "/jdownloader/cfg/webui")
-FS = FSQ = None
-try:
-    import shutil
-    import fshare
-    os.makedirs(DATA_DIR, exist_ok=True)
-    if shutil.which("curl") and os.access(DATA_DIR, os.W_OK):
-        FS = fshare.FshareWeb(DATA_DIR)
-        FSQ = fshare.FshareQueue(FS, lambda p, params: jd_call(p, params))
-    else:
-        print("Fshare website links disabled: needs curl and a writable %s" % DATA_DIR, flush=True)
-except Exception as e:  # never let the optional feature break the UI
-    print("Fshare website links disabled: %s" % e, flush=True)
-
-
-AD = ADQ = None
+AD = ADQ = ADW = None
 try:
     import alldebrid
     os.makedirs(DATA_DIR, exist_ok=True)
     if os.access(DATA_DIR, os.W_OK):
         AD = alldebrid.AllDebrid(DATA_DIR)
         ADQ = alldebrid.AllDebridQueue(AD, lambda p, params: jd_call(p, params))
+        ADW = alldebrid.WatchList(ADQ)
     else:
         print("AllDebrid magnets disabled: needs a writable %s" % DATA_DIR, flush=True)
 except Exception as e:  # never let the optional feature break the UI

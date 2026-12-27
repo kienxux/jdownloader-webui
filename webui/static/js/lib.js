@@ -22,8 +22,6 @@ export async function batch(calls) {
   const res = await post("/api/batch", { calls: calls.map(([path, ...params]) => ({ path, params })) });
   return res.map(r => r && "data" in r ? r.data : undefined);
 }
-/** Fshare website-link helper endpoints: status | settings | test | add | replace */
-export const fsapi = (action, body = {}) => post("/api/fshare/" + action, body);
 /** AllDebrid magnet endpoints: status | settings | test | add | replace | cancel | clearHistory */
 export const adapi = (action, body = {}) => post("/api/alldebrid/" + action, body);
 export const MAGNET_RE = /magnet:\?[^\s<>"']+/gi;

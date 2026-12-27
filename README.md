@@ -28,9 +28,8 @@ link containers, archive extraction, …). The web UI is a frontend for all of t
   setting (advanced settings), extensions on/off.
 - **System** – version, uptime, memory, disk space, extraction queue, update check, update & restart, restart, reconnect.
 - Light / dark theme (follows your system), responsive layout for phones.
-- **Fshare.vn fast links (optional extra)** – see [below](#fshare-fast-links-optional).
 - **Magnet links via AllDebrid (optional extra)** – paste a magnet, get the files in JDownloader; only new
-  files when a magnet is updated – see [below](#magnet-links-via-alldebrid-optional).
+  files when a magnet is updated, and **watch** a release for new episodes – see [below](#magnet-links-via-alldebrid-optional).
 - Optional password login (or put it behind your own auth proxy). JDownloader's API stays inside the container.
 
 ## Quick start
@@ -59,8 +58,7 @@ itself once (about a minute).
 | `MYJD_EMAIL`, `MYJD_PASSWORD` (or `*_FILE`) | – | Optional: also connect to My.JDownloader. |
 | `MYJD_DEVICE_NAME` | – | Optional My.JDownloader device name. |
 | `MYJD_ENABLED` | – | `false` disconnects from My.JDownloader. |
-| `WEBUI_DATA_DIR` | `/jdownloader/cfg/webui` | Where the web UI keeps its own state (Fshare login, cookies, AllDebrid key, link maps, history). |
-| `WEBUI_FSHARE_TRACE` | `false` | Debug only: log Fshare login requests and pages to `WEBUI_DATA_DIR/login_trace.log`. |
+| `WEBUI_DATA_DIR` | `/jdownloader/cfg/webui` | Where the web UI keeps its own state (AllDebrid key, history, jobs, watches). |
 | `JD_API_LOCALHOST_ONLY` | `true` | Keep JDownloader's own API on 127.0.0.1 (recommended). |
 
 Run the container with `user: "UID:GID"` so downloaded files belong to you.
@@ -90,19 +88,6 @@ labels:
   traefik.http.services.jd.loadbalancer.server.port: "5800"
 ```
 
-## Fshare fast links (optional)
-
-JDownloader's own Fshare plugin keeps working as usual. Its links come from Fshare's API, which
-Fshare throttles heavily; links generated on the Fshare website run at full speed for VIP accounts.
-If you enter your Fshare VIP login under **Settings → Fshare**, the UI logs in to the website and turns
-`fshare.vn/file/…` and `fshare.vn/folder/…` links into fast direct links before handing them to JDownloader.
-
-- Fshare asks for a small math captcha and an e-mailed one-time code at login. Both are shown in the
-  web UI and answered by you; nothing is solved automatically.
-- For a download that is already running slowly, use **Fast Fshare link** in its menu (the partial file is
-  restarted, progress is not kept).
-- Credentials and cookies are stored in `WEBUI_DATA_DIR` with mode 600. Without a login the feature is inactive.
-
 ## Magnet links via AllDebrid (optional)
 
 JDownloader cannot download torrents. Enter your AllDebrid API key under **Settings → AllDebrid**
@@ -120,6 +105,18 @@ magnet containing the old files too. With **Only new files** (default on), each 
 **name + size** with JDownloader's download list, the link grabber and a history of files already sent from
 magnets – only the new ones are added. The history keeps files skipped even after you remove them from
 JDownloader; clear it under Settings → AllDebrid.
+
+**Watch for updates (new episodes).** A magnet never changes – when an episode is added, the uploader
+publishes a new magnet on the release page. Tick **Watch for updates** when adding a magnet and enter where new
+magnets appear; the server checks it every 1–24 hours and sends any new magnet through the steps above (only new
+files). Watches are listed under Settings → AllDebrid (check now, pause, interval, remove).
+
+- **rutracker**: paste the topic link (`…/viewtopic.php?t=…`). Topic pages are behind a bot check, so the topic is
+  followed through rutracker's official Atom feeds (all sections, ~10 h back, checked at least every 2 h; once the
+  topic was seen, also its section's feed, which goes back weeks).
+- **RSS / Atom feeds** with magnet links or info hashes, and plain pages that show magnet links. "Only names
+  containing" filters a feed, e.g. `1080p`.
+- Pages that need a login or show a bot check to the server cannot be watched.
 
 - AllDebrid download links expire after a while. If a queued download fails because of that, use
   **Fresh AllDebrid link** in its menu (the file restarts from 0).

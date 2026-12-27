@@ -1,10 +1,10 @@
 // App shell: login, top bar with global controls, navigation.
-import { html, render, useState, useEffect, api, fsapi, adapi, usePoll, Icon, Toasts, ModalHost, MenuHost, openMenu, openModal, ModalHead,
+import { html, render, useState, useEffect, api, adapi, usePoll, Icon, Toasts, ModalHost, MenuHost, openMenu, openModal, ModalHead,
   toast, errToast, promptBox, session, login, setAuthLostHandler, speed, size } from "./lib.js";
 import { Downloads } from "./downloads.js";
 import { Linkgrabber, addLinksDialog } from "./linkgrabber.js";
 import { Accounts } from "./accounts.js";
-import { Settings, fshareCaptchaDialog } from "./settings.js";
+import { Settings } from "./settings.js";
 import { System, usePrompts } from "./system.js";
 
 const VIEWS = [["downloads", "Downloads", "download"], ["linkgrabber", "Link grabber", "link"], ["accounts", "Accounts", "user"],
@@ -21,28 +21,6 @@ function Login({ onDone }) {
     <div class="mb"><div class="field"><label>Password</label><input type="password" autofocus value=${pw} onInput=${e => setPw(e.target.value)} /></div>
       ${err ? html`<div class="bad small">${err}</div>` : null}</div>
     <footer><button class="btn pri" disabled=${busy || !pw}>Log in</button></footer></form></div>`;
-}
-
-// Fshare website-link worker: shows progress, last errors; click for the log.
-function FshareBadge() {
-  const [st, setSt] = useState(null);
-  const [seen, setSeen] = useState(() => Number(localStorage.getItem("jdw.fs.seen") || 0));
-  usePoll(async () => { try { setSt(await fsapi("status")); } catch { setSt(null); } }, 3000);
-  if (!st || !st.configured) return null;
-  const errs = st.events.filter(e => e.kind === "error" && e.ts > seen);
-  if (st.needsLogin) return html`<button class="btn sm" style="border-color:var(--warn)" title="Fshare needs a login (captcha)"
-    onClick=${() => fshareCaptchaDialog()}><${Icon} n="key" />${st.needsOtp ? "Fshare: enter e-mail code" : "Fshare: log in"}${st.queued ? ` (${st.queued} waiting)` : ""}</button>`;
-  if (!st.queued && !errs.length && !st.blockedUntil) return null;
-  const show = () => {
-    const now = Date.now(); setSeen(now); localStorage.setItem("jdw.fs.seen", String(now));
-    openModal(close => html`<${ModalHead} title="Fshare website links" close=${close} />
-      <div class="mb">${st.queued ? html`<p>Working on <b>${st.current || "…"}</b> – ${st.queued} left</p>` : null}
-        ${st.blockedUntil ? html`<p class="bad">Fshare blocked requests – paused until ${new Date(st.blockedUntil).toLocaleTimeString()}</p>` : null}
-        ${st.events.slice().reverse().map(e => html`<div class="small ${e.kind === "error" ? "bad" : e.kind === "ok" ? "" : "mute"}">
-          ${new Date(e.ts).toLocaleTimeString()} · ${e.msg}</div>`)}</div>`, { wide: true });
-  };
-  return html`<button class="btn sm" style=${errs.length || st.blockedUntil ? "border-color:var(--bad)" : "border-color:var(--acc)"} onClick=${show}
-    title="Fshare website links">${st.queued ? html`<${Icon} n="refresh" />Fshare: ${st.queued} left` : html`<${Icon} n="info" />Fshare: ${errs.length || 1} problem(s)`}</button>`;
 }
 
 // AllDebrid magnet details: magnets AllDebrid is still fetching (cancel), recent results.
@@ -113,7 +91,6 @@ function Toolbar({ st, refresh }) {
     <button class="btn ${st?.premium ? "on" : ""}" title="Use premium accounts" onClick=${() => t("/toolbar/togglePremium")}><${Icon} n="crown" /><span class="hide-md">Premium</span></button>
     <button class="btn ${st?.reconnect ? "on" : ""}" title="Automatic reconnect" onClick=${() => t("/toolbar/toggleAutomaticReconnect")}><${Icon} n="wifi" /><span class="hide-md">Auto reconnect</span></button>
     <span class="spacer" />
-    <${FshareBadge} />
     <${AllDebridBadge} />
     <button class="btn pri" onClick=${() => addLinksDialog()}><${Icon} n="plus" />Add links</button>
   </div>`;

@@ -1,81 +1,6 @@
 // Settings view: curated basic settings, full advanced settings editor, extensions.
-import { html, useState, useEffect, useRef, api, fsapi, adapi, Icon, toast, errToast, confirmBox, Switch, size, openModal, ModalHead } from "./lib.js";
-
-/** Fshare asks a "not a robot" sum at login: show it, the user answers, we log in. Resolves with account info or undefined. */
-export function fshareCaptchaDialog() {
-  return openModal(close => {
-    const [mode, setMode] = useState("captcha");   // captcha | otp
-    const [img, setImg] = useState(null), [ans, setAns] = useState(""), [err, setErr] = useState(""), [busy, setBusy] = useState(true);
-    const ref = useRef();
-    const focus = () => setTimeout(() => ref.current && ref.current.focus(), 50);
-    const toOtp = msg => { setMode("otp"); setAns(""); setErr(msg || ""); setBusy(false); focus(); };
-    const done = async r => { toast("Fshare login OK", "ok"); close(r && !r.error ? r : await fsapi("test").catch(() => undefined)); };
-    const load = async () => {
-      setBusy(true); setErr("");
-      try { const r = await fsapi("captcha");
-        if (r.otp) return toOtp();
-        if (!r.captcha) return done();
-        setMode("captcha"); setImg(r.image); setAns(""); focus(); }
-      catch (e) { setErr(e.message); } finally { setBusy(false); }
-    };
-    useEffect(() => { load(); }, []);
-    const submit = async e => {
-      e.preventDefault(); setBusy(true); setErr("");
-      try {
-        const r = mode === "otp" ? await fsapi("otp", { code: ans }) : await fsapi("login", { answer: ans });
-        if (r.otp) return toOtp(mode === "otp" ? r.error : "");
-        if (r.captcha) { setErr(mode === "otp" ? "Fshare wants a new captcha" : "Wrong answer – here is a new one"); return load(); }
-        done(r);
-      } catch (x) { setErr(x.message); setBusy(false); }
-    };
-    return html`<form onSubmit=${submit}><${ModalHead} title=${mode === "otp" ? "Fshare login – code from your e-mail" : "Fshare login – are you human?"} close=${close} />
-      <div class="mb">
-        ${mode === "otp"
-          ? html`<p class="small">Fshare sent a <b>one-time code to your e-mail</b>. Use the code from the <b>newest</b> e-mail – older codes stop working.</p>`
-          : html`<p class="small mute">Fshare wants this sum solved before it lets the account log in.</p>
-            <div style="text-align:center;margin:10px 0">${img ? html`<img src=${img} alt="captcha" style="background:#fff;border-radius:6px;padding:4px;max-width:100%" />` : "Loading…"}</div>`}
-        <div class="field"><label>${mode === "otp" ? "Code from the e-mail" : "Result"}</label>
-          <input type="text" inputmode="numeric" autocomplete="one-time-code" ref=${ref} value=${ans} onInput=${e => setAns(e.target.value)} /></div>
-        ${err ? html`<div class="bad small">${err}</div>` : null}</div>
-      <footer>${mode === "captcha" ? html`<button type="button" class="btn" style="margin-right:auto" disabled=${busy} onClick=${load}><${Icon} n="refresh" />Other one</button>` : null}
-        <button type="button" class="btn" onClick=${() => close()}>Cancel</button>
-        <button class="btn pri" disabled=${busy || !ans.trim()}>${mode === "otp" ? "Confirm code" : "Log in"}</button></footer></form>`;
-  }, { sticky: true });
-}
-
-// Fshare account for fast website links (JD's own Fshare plugin only gets throttled API links).
-function Fshare() {
-  const [s, setS] = useState(null), [pw, setPw] = useState(""), [info, setInfo] = useState(null), [busy, setBusy] = useState(false);
-  useEffect(() => { fsapi("settings").then(setS).catch(e => setS({ error: e.message })); }, []);
-  if (!s) return html`<div class="card empty">Loading…</div>`;
-  if (s.error) return html`<div class="card"><h3>Fshare</h3><div class="set"><div class="k bad">${s.error}</div></div></div>`;
-  const save = async () => {
-    setBusy(true);
-    try { setS(await fsapi("settings", { save: true, email: s.email, password: pw, enabled: s.enabled })); setPw(""); toast("Saved", "ok"); }
-    catch (e) { errToast(e); } finally { setBusy(false); }
-  };
-  const test = async () => {
-    setBusy(true); setInfo(null);
-    try { let r = await fsapi("test"); if (r.captcha || r.otp) r = (await fshareCaptchaDialog()) || { error: "Login not finished" }; setInfo(r); }
-    catch (e) { setInfo({ error: e.message }); } finally { setBusy(false); }
-  };
-  return html`<div class="card"><h3>Fshare – fast website links</h3>
-    <div class="set"><div class="k">How it works<small>Fshare links you add here are turned into download links from the Fshare <b>website</b>
-      (full speed) instead of JDownloader's API links (often throttled to ~50 KB/s). "Fast Fshare link" on a download swaps a slow link
-      for a website link – that file restarts from 0.</small></div><div /><div /></div>
-    <div class="set"><div class="k">Use website links<small>Off = Fshare links go to JDownloader's own plugin as before</small></div>
-      <div class="v"><${Switch} checked=${s.enabled} onChange=${on => setS({ ...s, enabled: on })} /></div><div /></div>
-    <div class="set"><div class="k">Fshare e-mail</div>
-      <div class="v"><input type="text" autocomplete="username" value=${s.email} onInput=${e => setS({ ...s, email: e.target.value })} /></div><div /></div>
-    <div class="set"><div class="k">Fshare password<small>${s.hasPassword ? "saved – leave empty to keep it" : "not set"}</small></div>
-      <div class="v"><input type="password" autocomplete="new-password" placeholder=${s.hasPassword ? "••••••••" : ""} value=${pw} onInput=${e => setPw(e.target.value)} /></div><div /></div>
-    <div class="set"><div class="k">Account
-      ${info ? info.error ? html`<small class="bad">${info.error}</small>`
-        : html`<small>${info.type || "?"} · valid until ${info.expires || "?"} · today used ${info.quota || "?"}</small>` : html`<small>Test the login and see today's download quota</small>`}</div>
-      <div class="v" style="display:flex;gap:8px"><button class="btn pri" disabled=${busy} onClick=${save}>Save</button>
-        <button class="btn" disabled=${busy} onClick=${test}><${Icon} n="check" />Test login</button></div><div /></div>
-  </div>`;
-}
+import { html, useState, useEffect, useRef, api, adapi, Icon, toast, errToast, confirmBox, Switch, size, date, openModal, ModalHead } from "./lib.js";
+import { WATCH_EVERY } from "./linkgrabber.js";
 
 // AllDebrid: magnet links -> AllDebrid -> normal download links -> JDownloader.
 function AllDebrid() {
@@ -116,6 +41,40 @@ function AllDebrid() {
         : html`<small>Check the API key</small>`}</div>
       <div class="v" style="display:flex;gap:8px"><button class="btn pri" disabled=${busy} onClick=${save}>Save</button>
         <button class="btn" disabled=${busy || !s.hasKey} onClick=${test}><${Icon} n="check" />Test</button></div><div /></div>
+  </div>`;
+}
+
+// Pages / RSS feeds watched for new magnets (created with "Watch for updates" in Add links).
+function Watches() {
+  const [list, setList] = useState(null), [busy, setBusy] = useState("");
+  const load = () => adapi("watches").then(r => setList(r.watches)).catch(e => setList({ error: e.message }));
+  useEffect(() => { load(); }, []);
+  const act = async (id, action, body = {}, msg) => {
+    setBusy(id + action);
+    try { const r = await adapi(action, { id, ...body }); toast(r.result ? `Checked: ${r.result}` : msg || "Saved", "ok"); }
+    catch (e) { errToast(e); } finally { setBusy(""); load(); }
+  };
+  const remove = async w => {
+    if (await confirmBox("Stop watching", html`<p>Stop watching <b>${w.name}</b>?</p><p class="mute">Files already added stay in JDownloader.</p>`, "Stop watching", true))
+      act(w.id, "watchRemove", {}, "Watch removed");
+  };
+  if (!list) return null;
+  if (list.error) return html`<div class="card"><h3>Watched releases</h3><div class="set"><div class="k bad">${list.error}</div></div></div>`;
+  return html`<div class="card"><h3>Watched releases</h3>
+    ${!list.length ? html`<div class="set"><div class="k">None yet<small>When you add a magnet, tick <b>Watch for updates</b> and give the page or RSS feed
+      where new magnets (new episodes) appear.</small></div><div /><div /></div>` : null}
+    ${list.map(w => html`<div class="set" key=${w.id}>
+      <div class="k">${w.paused ? html`<span class="mute">${w.name}</span>` : w.name}
+        <small><a href=${w.url} target="_blank" rel="noopener noreferrer">${w.url}</a>${w.rt ? " · via rutracker feed" : ""}${w.filter ? ` · only "${w.filter}"` : ""}</small>
+        <small>${w.paused ? html`<b>paused</b> · ` : ""}last check ${date(w.lastCheck)}: ${w.lastError ? html`<span class="bad">${w.lastError}</span>` : w.lastResult}
+          ${w.lastNew ? ` · last new magnet ${date(w.lastNew)}` : ""}${w.opts?.destinationFolder ? ` · folder ${w.opts.destinationFolder}` : ""}</small></div>
+      <div class="v" style="display:flex;gap:6px;flex-wrap:wrap;align-items:center">
+        <select value=${w.every} title="Check every" onChange=${e => act(w.id, "watchUpdate", { every: Number(e.target.value) })}>
+          ${WATCH_EVERY.map(h => html`<option value=${h}>every ${h} h</option>`)}</select>
+        <button class="btn sm" disabled=${!!busy} onClick=${() => act(w.id, "watchCheck")}><${Icon} n="refresh" />${busy === w.id + "watchCheck" ? "Checking…" : "Check now"}</button>
+        <button class="btn sm" disabled=${!!busy} onClick=${() => act(w.id, "watchUpdate", { paused: !w.paused }, w.paused ? "Watching again" : "Paused")}>
+          <${Icon} n=${w.paused ? "play" : "pause"} />${w.paused ? "Resume" : "Pause"}</button>
+        <button class="btn sm danger" disabled=${!!busy} onClick=${() => remove(w)} title="Stop watching"><${Icon} n="trash" /></button></div><div /></div>`)}
   </div>`;
 }
 
@@ -226,7 +185,7 @@ function Advanced() {
   };
   return html`<div class="card"><h3>Advanced settings</h3>
     <form class="ctl" onSubmit=${search} style="border-bottom:1px solid var(--line)">
-      <input type="search" class="search" style="flex:1;max-width:420px" placeholder="Search setting name, e.g. speed, folder, fshare, reconnect"
+      <input type="search" class="search" style="flex:1;max-width:420px" placeholder="Search setting name, e.g. speed, folder, reconnect"
         value=${q} onInput=${e => setQ(e.target.value)} />
       <button class="btn pri" disabled=${busy}><${Icon} n="search" />Search</button>
       <span class="small mute">Changes are saved immediately. Highlighted rows differ from the default.</span>
@@ -259,8 +218,8 @@ export function Settings() {
   const [tab, setTab] = useState(localStorage.getItem("jdw.set.tab") || "basic");
   const go = t => { setTab(t); localStorage.setItem("jdw.set.tab", t); };
   return html`<div class="tabs2">
-      ${[["basic", "Basic"], ["fshare", "Fshare"], ["alldebrid", "AllDebrid"], ["advanced", "Advanced"], ["ext", "Extensions"]].map(([k, l]) =>
+      ${[["basic", "Basic"], ["alldebrid", "AllDebrid"], ["advanced", "Advanced"], ["ext", "Extensions"]].map(([k, l]) =>
         html`<button class="btn ${tab === k ? "on" : ""}" onClick=${() => go(k)}>${l}</button>`)}
     </div>
-    ${tab === "basic" ? html`<${Basic} />` : tab === "fshare" ? html`<${Fshare} />` : tab === "alldebrid" ? html`<${AllDebrid} />` : tab === "advanced" ? html`<${Advanced} />` : html`<${Extensions} />`}`;
+    ${tab === "basic" ? html`<${Basic} />` : tab === "alldebrid" ? html`<${AllDebrid} /><${Watches} />` : tab === "advanced" ? html`<${Advanced} />` : html`<${Extensions} />`}`;
 }

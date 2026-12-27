@@ -9,6 +9,7 @@ skipped when it is already in JDownloader's lists or was sent before (history fi
 
 API: https://docs.alldebrid.com/ (v4 / v4.1, Bearer api key). Standard library only.
 """
+import html
 import json
 import os
 import re
@@ -458,3 +459,264 @@ class AllDebridQueue:
         self._add(q)
         self._event("ok", "fresh AllDebrid link: %s" % job.get("name"))
         self.done += 1
+
+
+# ------------------------------------------------------------------------------------- watches ---
+INFOHASH_RE = re.compile(r"<(?:[\w-]+:)?info_?hash>\s*([0-9a-fA-F]{40}|[A-Za-z2-7]{32})\s*<", re.I)
+TITLE_RE = re.compile(r"<title[^>]*>(.*?)</title>", re.I | re.S)
+WATCH_EVERY = (1, 3, 6, 12, 24)        # hours the UI offers
+PAGE_UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:133.0) Gecko/20100101 Firefox/133.0"
+
+
+ITEM_RE = re.compile(r"<(item|entry)\b.*?</\1>", re.I | re.S)
+CDATA_RE = re.compile(r"<!\[CDATA\[(.*?)\]\]>", re.S)
+
+
+def _magnets_in(text, title=""):
+    """{hash: magnet} in a piece of (unescaped) text; magnets without a name get `title` as dn."""
+    found = {}
+    for m in MAGNET_RE.findall(text):
+        m = m.rstrip(".,;)")
+        h = magnet_hash(m)
+        if h and h not in found:
+            found[h] = m
+    for h in INFOHASH_RE.findall(text):            # RSS feeds that only carry the info hash
+        h = h.lower()
+        if h not in found:
+            found[h] = "magnet:?xt=urn:btih:" + h
+    if title:
+        for h, m in found.items():
+            if not magnet_name(m):
+                found[h] = m + "&dn=" + urllib.parse.quote(title)
+    return found
+
+
+def fetch_magnets(url):
+    """Magnet links on a web page or RSS/Atom feed -> ({hash: magnet}, page title)."""
+    req = urllib.request.Request(url, headers={"User-Agent": PAGE_UA, "Accept": "text/html,application/xhtml+xml,application/rss+xml,*/*"})
+    try:
+        with urllib.request.urlopen(req, timeout=40) as r:
+            raw = r.read(8 * 1024 * 1024)
+            charset = r.headers.get_content_charset() or "utf-8"
+    except urllib.error.HTTPError as e:
+        body = e.read(4096).decode("utf-8", "replace")
+        if "Just a moment" in body or "challenges.cloudflare.com" in body:
+            raise AllDebridError("the site shows a bot check (Cloudflare) to the server, so it cannot be watched automatically")
+        raise AllDebridError("page answered HTTP %s" % e.code)
+    except OSError as e:
+        raise AllDebridError("page not reachable: %s" % e)
+    text = raw.decode(charset, "replace")
+    found = {}
+    for item in ITEM_RE.finditer(text):           # feeds: per item, so the item title names hash-only magnets
+        block = CDATA_RE.sub(r"\1", item.group(0))
+        t = TITLE_RE.search(block)
+        found.update({h: m for h, m in _magnets_in(html.unescape(block), html.unescape(t.group(1)).strip() if t else "").items()
+                      if h not in found})
+    for h, m in _magnets_in(html.unescape(text)).items():
+        found.setdefault(h, m)
+    t = TITLE_RE.search(text)
+    return found, re.sub(r"\s+", " ", html.unescape(CDATA_RE.sub(r"\1", t.group(1)))).strip()[:200] if t else ""
+
+
+# rutracker: topic pages sit behind a Cloudflare bot check, but its official Atom feeds do not.
+# Each entry = a newly registered/updated torrent with topic id, current magnet and section.
+# f/0 (all sections) covers ~10 h, a section feed covers weeks.
+RT_TOPIC_RE = re.compile(r"https?://(?:www\.)?rutracker\.(?:org|net|nl|cr)/forum/viewtopic\.php\?(?:[^#]*&)?t=(\d+)", re.I)
+RT_FEED = "https://feed.rutracker.cc/atom/f/%s.atom"
+_rt_cache = {}                          # forum id -> (time, entries)
+_rt_lock = threading.Lock()
+
+
+def rt_feed(forum):
+    """Entries of a rutracker Atom feed -> [{"topic", "magnet", "title", "forum"}] (cached 10 min)."""
+    with _rt_lock:
+        hit = _rt_cache.get(forum)
+        if hit and time.time() - hit[0] < 600:
+            return hit[1]
+    req = urllib.request.Request(RT_FEED % forum, headers={"User-Agent": PAGE_UA})
+    try:
+        with urllib.request.urlopen(req, timeout=40) as r:
+            text = r.read(8 * 1024 * 1024).decode("utf-8", "replace")
+    except urllib.error.HTTPError as e:
+        raise AllDebridError("rutracker feed answered HTTP %s" % e.code)
+    except OSError as e:
+        raise AllDebridError("rutracker feed not reachable: %s" % e)
+    out = []
+    for e in re.findall(r"<entry>(.*?)</entry>", text, re.S):
+        topic = re.search(r"viewtopic\.php\?t=(\d+)", e)
+        mag = re.search(r'href="(magnet:[^"]+)"', e)
+        if not (topic and mag):
+            continue
+        title = re.search(r"<title>(.*?)</title>", e, re.S)
+        cat = re.search(r'<category term="f-(\d+)"', e)
+        out.append({"topic": topic.group(1), "magnet": html.unescape(mag.group(1)),
+                    "title": html.unescape(CDATA_RE.sub(r"\1", title.group(1))).strip() if title else "",
+                    "forum": cat.group(1) if cat else None})
+    with _rt_lock:
+        _rt_cache[forum] = (time.time(), out)
+    return out
+
+
+def rt_magnets(topic, forum=None):
+    """Current magnet(s) of a rutracker topic from the feeds -> ({hash: magnet}, forum id or None)."""
+    found, seen_forum = {}, forum
+    for f in ([forum] if forum else []) + ["0"]:
+        for e in rt_feed(f):
+            if e["topic"] == topic:
+                m = e["magnet"]
+                if not magnet_name(m) and e["title"]:
+                    m += "&dn=" + urllib.parse.quote(e["title"])
+                found.setdefault(magnet_hash(m), m)
+                seen_forum = seen_forum or e["forum"]
+    return found, seen_forum
+
+
+class WatchList:
+    """Pages / RSS feeds that get a new magnet when a release is updated (new episode).
+
+    Every few hours each page is read; magnets that were not there before go through the normal
+    AllDebrid pipeline with "only new files", so an updated season pack only adds the new episode.
+    """
+
+    def __init__(self, queue):
+        self.q, self.ad = queue, queue.ad
+        self.file = os.path.join(self.ad.dir, "alldebrid_watches.json")
+        self.lock = threading.Lock()
+        self.watches = self.ad._load(self.file, [])
+        threading.Thread(target=self._run, daemon=True).start()
+
+    def _persist(self):
+        with self.lock:
+            self.ad._save(self.file, self.watches)
+
+    def get(self, wid):
+        return next((w for w in self.watches if w["id"] == wid), None)
+
+    def list(self):
+        keys = ("id", "url", "name", "every", "filter", "paused", "lastCheck", "lastResult", "lastError", "lastNew", "created", "opts",
+                "rt", "rtForum")
+        return [dict({k: w.get(k) for k in keys}, seen=len(w.get("seen") or [])) for w in self.watches]
+
+    def add(self, url, opts, every=6, flt="", magnets=()):
+        """Create a watch. What the page shows now counts as known; the magnets being added now are
+        sent by the caller. -> (watch, info message)"""
+        url = (url or "").strip()
+        if not re.match(r"https?://", url, re.I):
+            raise AllDebridError("enter the web address (http/https) of the page or RSS feed to watch")
+        mine = {magnet_hash(m) for m in magnets}
+        rt = RT_TOPIC_RE.match(url)
+        if rt:
+            # rutracker topic: watched through the official feeds (the page itself is behind a bot check)
+            found, forum = rt_magnets(rt.group(1))
+            title = ""
+        else:
+            forum = None
+            found, title = fetch_magnets(url)
+            if not found:
+                raise AllDebridError("no magnet links found on that page - is it the right page, or does it need a login?")
+        names = [magnet_name(m) for m in magnets if magnet_name(m)]
+        w = {"id": uuid.uuid4().hex[:10], "url": url, "name": (names[0] if names else "") or title or url,
+             "every": every if every in WATCH_EVERY else 6, "filter": (flt or "").strip(), "paused": False,
+             "opts": opts, "seen": list(found) + [h for h in mine if h not in found], "created": int(time.time() * 1000),
+             "lastCheck": int(time.time() * 1000), "lastResult": "%d magnet(s) on the page" % len(found), "lastError": "", "lastNew": 0}
+        if rt:
+            feed_name = next((magnet_name(m) for m in found.values() if magnet_name(m)), "")
+            w.update(rt=rt.group(1), rtForum=forum, lastResult="watching the rutracker feed for topic %s" % rt.group(1),
+                     name=feed_name or (names[0] if names else "") or "rutracker topic %s" % rt.group(1))
+            info = "watching rutracker topic %s for new magnets (via rutracker's feed)" % rt.group(1)
+        else:
+            info = "watching: %d magnet(s) on the page now" % len(found)
+        if rt and mine and found and not (mine & set(found)):
+            self.q.submit_magnets(list(found.values()), opts, True)
+            info += " - the topic already has a newer magnet than yours, it is added as well"
+        elif rt:
+            pass
+        elif mine and not (mine & set(found)) and len(found) == 1:
+            # the page already shows a newer magnet than the one pasted -> take it too (only new files are added)
+            self.q.submit_magnets(list(found.values()), opts, True)
+            info += " - the page has a newer magnet than yours, it is added as well"
+        elif mine and not (mine & set(found)):
+            info += " - your magnet is not among them, check that this is the right page"
+        with self.lock:
+            self.watches.append(w)
+        self._persist()
+        self.q._event("info", "watch added: %s (%s)" % (w["name"], info))
+        return w, info
+
+    def update(self, wid, paused=None, every=None, flt=None):
+        w = self.get(wid)
+        if not w:
+            raise AllDebridError("watch not found")
+        if paused is not None:
+            w["paused"] = bool(paused)
+        if every in WATCH_EVERY:
+            w["every"] = every
+        if flt is not None:
+            w["filter"] = flt.strip()
+        self._persist()
+        return w
+
+    def remove(self, wid):
+        with self.lock:
+            n = len(self.watches)
+            self.watches = [w for w in self.watches if w["id"] != wid]
+        self._persist()
+        return n != len(self.watches)
+
+    def _matches(self, w, magnet):
+        words = (w.get("filter") or "").lower().split()
+        if not words:
+            return True
+        name = (magnet_name(magnet) or "").lower()
+        return all(x in name for x in words)
+
+    def check(self, wid):
+        """Read the page now; new magnets go to AllDebrid. -> result text"""
+        w = self.get(wid)
+        if not w:
+            raise AllDebridError("watch not found")
+        w["lastCheck"] = int(time.time() * 1000)
+        try:
+            if w.get("rt"):
+                found, forum = rt_magnets(w["rt"], w.get("rtForum"))
+                w["rtForum"] = forum
+                if w["name"].startswith("rutracker topic "):
+                    w["name"] = next((magnet_name(m) for m in found.values() if magnet_name(m)), w["name"])
+            else:
+                found, _ = fetch_magnets(w["url"])
+        except AllDebridError as e:
+            w["lastError"] = str(e)
+            self._persist()
+            self.q._event("error", "watch %s: %s" % (w["name"], e))
+            raise
+        seen = set(w.get("seen") or [])
+        new = {h: m for h, m in found.items() if h not in seen}
+        wanted = [m for m in new.values() if self._matches(w, m)]
+        w["seen"] = (list(w.get("seen") or []) + list(new))[-1000:]
+        w["lastError"] = ""
+        if wanted:
+            self.q.submit_magnets(wanted, w.get("opts") or {}, True)
+            w["lastNew"] = w["lastCheck"]
+            w["lastResult"] = "%d new magnet(s) sent to AllDebrid" % len(wanted)
+            self.q._event("ok", "watch %s: %s" % (w["name"], w["lastResult"]))
+        else:
+            w["lastResult"] = "no update" if not new else "%d new magnet(s), none match the filter" % len(new)
+        self._persist()
+        return w["lastResult"]
+
+    def _run(self):
+        while True:
+            time.sleep(60)
+            if not self.ad.configured():
+                continue
+            now = time.time() * 1000
+            for w in list(self.watches):
+                every = w.get("every") or 6
+                if w.get("rt") and not w.get("rtForum"):
+                    every = min(every, 2)        # until the section is known only the ~10 h all-sections feed helps
+                if w.get("paused") or now - (w.get("lastCheck") or 0) < every * 3600 * 1000:
+                    continue
+                try:
+                    self.check(w["id"])
+                except Exception:
+                    pass                               # recorded on the watch and in the log

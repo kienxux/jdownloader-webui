@@ -1,7 +1,9 @@
 // Link grabber view + "Add links" dialog.
-import { html, useState, useEffect, useMemo, useRef, api, fsapi, adapi, MAGNET_RE, batch, usePoll, Icon, openMenu, openModal, ModalHead, toast, errToast,
+import { html, useState, useEffect, useMemo, useRef, api, adapi, MAGNET_RE, batch, usePoll, Icon, openMenu, openModal, ModalHead, toast, errToast,
   confirmBox, promptBox, copyText, size, PRIORITIES } from "./lib.js";
 import { Tree, selectionIds } from "./tree.js";
+
+export const WATCH_EVERY = [1, 3, 6, 12, 24];
 
 const LINKQ = { availability: true, bytesTotal: true, comment: true, enabled: true, host: true, password: true,
   priority: true, status: true, url: true, variantName: true, maxResults: -1, startAt: 0 };
@@ -16,14 +18,12 @@ export function addLinksDialog(prefill = "") {
       overwritePackagizerRules: false, deepDecrypt: false });
     const [hist, setHist] = useState([]);
     const [busy, setBusy] = useState(false);
-    const [fs, setFs] = useState(null);            // Fshare website links available?
-    const [useFs, setUseFs] = useState(true);
-    useEffect(() => { fsapi("status").then(st => setFs(st.configured)).catch(() => setFs(false)); }, []);
-    const fsCount = (f.links.match(/fshare\.vn\/(file|folder)\//gi) || []).length;
     const [ad, setAd] = useState(null);            // AllDebrid set up? {skipDupes}
     const [useAd, setUseAd] = useState(true), [skipDupes, setSkipDupes] = useState(true);
     useEffect(() => { adapi("settings").then(s => { setAd(s.hasKey && s.enabled); setSkipDupes(s.skipDupes); }).catch(() => setAd(false)); }, []);
     const magnets = [...new Set(f.links.match(MAGNET_RE) || [])];
+    // keep watching a page / RSS feed for newer magnets (new episodes) of this release
+    const [watch, setWatch] = useState(false), [w, setW] = useState({ url: "", every: 6, filter: "" });
     const fileRef = useRef();
     useEffect(() => { api("/linkgrabberv2/getDownloadFolderHistorySelectionBase").then(h => setHist(h || [])).catch(() => {}); }, []);
     const set = (k, v) => setF(o => ({ ...o, [k]: v }));
@@ -41,18 +41,15 @@ export function addLinksDialog(prefill = "") {
           if (!ad || !useAd) { setBusy(false); return toast(ad ? "Turn on AllDebrid for the magnet links – JDownloader cannot download torrents"
             : "Magnet links need AllDebrid (Settings → AllDebrid) – JDownloader cannot download torrents", "err"); }
           const { links, deepDecrypt, ...opts } = q;
-          await adapi("add", { magnets, opts, skipDupes });
+          if (watch && !w.url.trim()) { setBusy(false); return toast("Enter the page or RSS feed to watch", "err"); }
+          const r = await adapi("add", { magnets, opts, skipDupes, watch: watch ? { ...w, url: w.url.trim() } : undefined });
           msgs.push(`${magnets.length} magnet(s) sent to AllDebrid – files are added when AllDebrid has them`);
+          if (r.watch) msgs.push(r.watch.charAt(0).toUpperCase() + r.watch.slice(1));
           q.links = links.replace(MAGNET_RE, " ");
         }
         const rest = !magnets.length || q.links.split(/\s+/).some(x => /^[a-z][a-z0-9+.-]*:\/\//i.test(x));
         if (!rest) { toast(msgs.join(", "), "ok"); }
-        else if (fs && useFs && fsCount) {
-          const { links, ...opts } = q;
-          const r = await fsapi("add", { links, opts });
-          toast([...msgs, `${r.fshareFiles + r.fshareFolders} Fshare link(s) are fetched from the website one by one`
-            + (r.other ? `, ${r.other} other link(s) added` : "")].join(", "), "ok");
-        } else {
+        else {
           await api("/linkgrabberv2/addLinks", q);
           toast([...msgs, f.autostart ? "Links added – downloads start after the link check" : "Links added to the link grabber"].join(", "), "ok");
         }
@@ -72,7 +69,7 @@ export function addLinksDialog(prefill = "") {
       <${ModalHead} title="Add links" close=${close} />
       <div class="mb">
         <div class="field"><label>Links ${count ? html`<span class="faint">(${count} found)</span>` : ""}</label>
-          <textarea rows="7" autofocus placeholder="https://www.fshare.vn/file/…  magnet:?xt=…  (one or more links, any text with links works)"
+          <textarea rows="7" autofocus placeholder="https://…  magnet:?xt=…  (one or more links, any text with links works)"
             value=${f.links} onInput=${e => set("links", e.target.value)} /></div>
         <div class="frow">
           <div class="field"><label>Package name</label><input type="text" placeholder="automatic" value=${f.packageName} onInput=${e => set("packageName", e.target.value)} /></div>
@@ -87,18 +84,30 @@ export function addLinksDialog(prefill = "") {
           <div class="field"><label>Download password</label><input type="text" value=${f.downloadPassword} onInput=${e => set("downloadPassword", e.target.value)} /></div>
         </div>
         <div class="frow">
-          ${fs && fsCount ? html`<label class="check" title="Fshare links get a full-speed link from the Fshare website instead of JDownloader's (throttled) API link">
-            <input type="checkbox" checked=${useFs} onChange=${e => setUseFs(e.target.checked)} /><b>Fshare: fast website links</b> (${fsCount})</label>` : null}
           ${magnets.length ? ad ? html`<label class="check" title="Magnets are fetched by AllDebrid; its download links are added here when ready">
               <input type="checkbox" checked=${useAd} onChange=${e => setUseAd(e.target.checked)} /><b>AllDebrid: magnets</b> (${magnets.length})</label>
             <label class="check" title="Files (same name + size) that are already in JDownloader or were added from a magnet before are left out">
-              <input type="checkbox" checked=${skipDupes} disabled=${!useAd} onChange=${e => setSkipDupes(e.target.checked)} />Only new files from the magnet</label>`
+              <input type="checkbox" checked=${skipDupes} disabled=${!useAd} onChange=${e => setSkipDupes(e.target.checked)} />Only new files from the magnet</label>
+            <label class="check" title="Check a page or RSS feed regularly; when it shows a new magnet (e.g. next episode), its new files are downloaded automatically">
+              <input type="checkbox" checked=${watch} disabled=${!useAd} onChange=${e => setWatch(e.target.checked)} /><b>Watch for updates</b> (new episodes)</label>`
             : ad === false ? html`<span class="small bad">${magnets.length} magnet link(s): set up AllDebrid in Settings first</span>` : null : null}
           <label class="check"><input type="checkbox" checked=${f.autostart} onChange=${e => set("autostart", e.target.checked)} />Start downloads right away</label>
           <label class="check"><input type="checkbox" checked=${f.autoExtract === true} onChange=${e => set("autoExtract", e.target.checked ? true : null)} />Extract archives automatically</label>
           <label class="check"><input type="checkbox" checked=${f.overwritePackagizerRules} onChange=${e => set("overwritePackagizerRules", e.target.checked)} />Override packagizer rules</label>
           <label class="check"><input type="checkbox" checked=${f.deepDecrypt} onChange=${e => set("deepDecrypt", e.target.checked)} />Deep link analysis</label>
         </div>
+        ${magnets.length && ad && useAd && watch ? html`<div class="watchbox">
+          <div class="field"><label>Page or RSS feed to watch</label>
+            <input type="url" required placeholder="rutracker topic link, or another page / RSS feed that gets the new magnets" value=${w.url}
+              onInput=${e => setW({ ...w, url: e.target.value })} />
+            <span class="hint">When a new magnet appears there (e.g. next episode), it is sent to AllDebrid and only the new files are
+              downloaded, with the options above. rutracker topics are followed through rutracker's official feed. Manage watches in Settings → AllDebrid.</span></div>
+          <div class="frow">
+            <div class="field"><label>Check every</label><select value=${w.every} onChange=${e => setW({ ...w, every: Number(e.target.value) })}>
+              ${WATCH_EVERY.map(h => html`<option value=${h}>${h} hour${h > 1 ? "s" : ""}</option>`)}</select></div>
+            <div class="field"><label>Only magnets whose name contains</label>
+              <input type="text" placeholder="optional, e.g. 1080p" value=${w.filter} onInput=${e => setW({ ...w, filter: e.target.value })} /></div>
+          </div></div>` : null}
       </div>
       <footer>
         <input type="file" ref=${fileRef} accept=".dlc,.ccf,.rsdf,.metalink,.meta4,.nzb,.torrent" style="display:none" onChange=${uploadContainer} />
