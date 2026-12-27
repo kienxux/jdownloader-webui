@@ -25,6 +25,8 @@ BASE = "https://www.fshare.vn"
 UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:133.0) Gecko/20100101 Firefox/133.0"
 MIN_GAP = 2.5          # seconds between two requests to www.fshare.vn
 BLOCK_PAUSE = 30 * 60
+# debug only: WEBUI_FSHARE_TRACE=true logs login requests/pages to <data>/login_trace.log
+TRACE_ENABLED = os.environ.get("WEBUI_FSHARE_TRACE", "").lower() in ("1", "true", "yes")
 FILE_RE = re.compile(r"https?://(?:www\.)?fshare\.vn/file/([0-9A-Za-z]+)")
 FOLDER_RE = re.compile(r"https?://(?:www\.)?fshare\.vn/folder/([0-9A-Za-z]+)")
 DIRECT_RE = re.compile(r"https?://download\d+\.fshare\.vn/(?:dl|vip)/")
@@ -66,7 +68,7 @@ class FshareWeb:
         self.quota = ""
         self.pending = None        # {"csrf", "captcha"} while a login captcha waits for the user
         self.pending_otp = None    # {"action", "fields", "code_field"} while an e-mail code is expected
-        self.trace = False         # log every login request to data/login_trace.log (password masked)
+        self.trace = False         # during login: log requests to data/login_trace.log if WEBUI_FSHARE_TRACE (password masked)
         self.last_url = ""
         self._map = self._load(self.map_file, {})
 
@@ -154,7 +156,7 @@ class FshareWeb:
         code_s, _, eff = tail.partition(" ")
         code = int(code_s or 0)
         self.last_url = eff or url
-        if self.trace:
+        if self.trace and TRACE_ENABLED:
             safe = {k: ("***" if "password" in k.lower() else v) for k, v in (data or {}).items()}
             try:
                 with open(os.path.join(self.dir, "login_trace.log"), "a") as f:

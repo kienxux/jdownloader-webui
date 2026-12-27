@@ -4,6 +4,10 @@
 No VNC desktop, no My.JDownloader cloud account required. Open `http://your-server:5800` and manage
 downloads from any browser, desktop or phone.
 
+This is the real JDownloader 2, downloaded from jdownloader.org and kept up to date by its own
+updater, so **every JDownloader hoster and decrypter plugin works** (premium accounts, captchas,
+link containers, archive extraction, …). The web UI is a frontend for all of them.
+
 ## Features
 
 - **Downloads** – packages and files with progress, speed, ETA and status; search and filters
@@ -24,6 +28,7 @@ downloads from any browser, desktop or phone.
   setting (advanced settings), extensions on/off.
 - **System** – version, uptime, memory, disk space, extraction queue, update check, update & restart, restart, reconnect.
 - Light / dark theme (follows your system), responsive layout for phones.
+- **Fshare.vn fast links (optional extra)** – see [below](#fshare-fast-links-optional).
 - Optional password login (or put it behind your own auth proxy). JDownloader's API stays inside the container.
 
 ## Quick start
@@ -52,6 +57,8 @@ itself once (about a minute).
 | `MYJD_EMAIL`, `MYJD_PASSWORD` (or `*_FILE`) | – | Optional: also connect to My.JDownloader. |
 | `MYJD_DEVICE_NAME` | – | Optional My.JDownloader device name. |
 | `MYJD_ENABLED` | – | `false` disconnects from My.JDownloader. |
+| `WEBUI_DATA_DIR` | `/jdownloader/cfg/webui` | Where the web UI keeps its own state (Fshare login, cookies, link map). |
+| `WEBUI_FSHARE_TRACE` | `false` | Debug only: log Fshare login requests and pages to `WEBUI_DATA_DIR/login_trace.log`. |
 | `JD_API_LOCALHOST_ONLY` | `true` | Keep JDownloader's own API on 127.0.0.1 (recommended). |
 
 Run the container with `user: "UID:GID"` so downloaded files belong to you.
@@ -80,6 +87,19 @@ labels:
   traefik.http.routers.jd.middlewares: authelia@docker
   traefik.http.services.jd.loadbalancer.server.port: "5800"
 ```
+
+## Fshare fast links (optional)
+
+JDownloader's own Fshare plugin keeps working as usual. Its links come from Fshare's API, which
+Fshare throttles heavily; links generated on the Fshare website run at full speed for VIP accounts.
+If you enter your Fshare VIP login under **Settings → Fshare**, the UI logs in to the website and turns
+`fshare.vn/file/…` and `fshare.vn/folder/…` links into fast direct links before handing them to JDownloader.
+
+- Fshare asks for a small math captcha and an e-mailed one-time code at login. Both are shown in the
+  web UI and answered by you; nothing is solved automatically.
+- For a download that is already running slowly, use **Fast Fshare link** in its menu (the partial file is
+  restarted, progress is not kept).
+- Credentials and cookies are stored in `WEBUI_DATA_DIR` with mode 600. Without a login the feature is inactive.
 
 ## How it works
 
