@@ -101,8 +101,11 @@ export function ModalHost() {
   });
   const close = (m, v) => { setStack(s => s.filter(x => x !== m)); m.resolve(v); };
   return stack.map(m => html`<div class="overlay" key=${m.id} onMouseDown=${e => { if (e.target === e.currentTarget && !m.opts.sticky) close(m, undefined); }}>
-    <div class="modal ${m.opts.wide ? "wide" : ""}" role="dialog">${m.renderFn(v => close(m, v))}</div></div>`);
+    <div class="modal ${m.opts.wide ? "wide" : ""}" role="dialog"><${ModalBody} key=${m.id} fn=${m.renderFn} close=${v => close(m, v)} /></div></div>`);
 }
+// Each dialog is its own component: hooks in a render function get fresh state every time the dialog opens
+// (called directly from ModalHost they would share ModalHost's hook slots and keep stale state between openings).
+const ModalBody = ({ fn, close }) => fn(close);
 export const ModalHead = ({ title, close }) => html`<header>${title}<button class="btn icon x" title="Close" onClick=${() => close()}><${Icon} n="x" /></button></header>`;
 
 export function confirmBox(title, message, okLabel = "OK", danger = false) {

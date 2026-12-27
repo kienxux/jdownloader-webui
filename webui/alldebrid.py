@@ -360,6 +360,31 @@ class AllDebridQueue:
             raise AllDebridError("JDownloader: %s" % body.decode("utf-8", "replace")[:200])
         return json.loads(body).get("data")
 
+    def _add(self, q):
+        """addLinks; with autostart, move the links to the download list and start them ourselves.
+
+        JDownloader's own auto-confirm for 'autostart' links is not dependable (and is off when the
+        global Linkgrabber auto-confirm is off), so magnet files would sit in the link grabber.
+        Links are found again by URL (JD's jobUUIDs filter does not match addLinks job ids).
+        """
+        self._jd("/linkgrabberv2/addLinks", q)
+        if not q.get("autostart"):
+            return
+        urls = set(q["links"].split("\n"))
+        links, deadline = [], time.time() + 90
+        while time.time() < deadline:
+            time.sleep(3)
+            links = [l for l in self._jd("/linkgrabberv2/queryLinks", {"url": True, "availability": True,
+                                                                       "maxResults": -1, "startAt": 0}) or []
+                     if l.get("url") in urls]
+            if len(links) >= len(urls) and all(l.get("availability") not in (None, "UNKNOWN") for l in links):
+                break
+            if not links and time.time() > deadline - 60:
+                return                          # not in the grabber after 30 s: JD confirmed them itself
+        if links:
+            self._jd("/linkgrabberv2/moveToDownloadlist", [l["uuid"] for l in links], [])
+            self._jd("/downloadcontroller/start")
+
     def _in_jd(self):
         """name|size keys of everything in JD, plus bare names of links whose size is not known yet."""
         keys, names = set(), set()
@@ -409,7 +434,7 @@ class AllDebridQueue:
             q = dict(opts, links="\n".join(u for _, u in items))
             if sub and base:
                 q["destinationFolder"] = base.rstrip("/") + "/" + sub
-            self._jd("/linkgrabberv2/addLinks", q)
+            self._add(q)
             self.ad.remember_sent([f for f, _ in items], job.get("hash", ""))
         sent = sum(len(v) for v in groups.values())
         msg = "%s: %d new file(s) added" % (job["name"], sent)
@@ -430,6 +455,6 @@ class AllDebridQueue:
             q["packageName"] = job["pkgName"]
         if job.get("saveTo"):
             q["destinationFolder"] = job["saveTo"]
-        self._jd("/linkgrabberv2/addLinks", q)
+        self._add(q)
         self._event("ok", "fresh AllDebrid link: %s" % job.get("name"))
         self.done += 1
