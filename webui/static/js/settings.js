@@ -1,6 +1,5 @@
 // Settings view: curated basic settings, full advanced settings editor, extensions.
-import { html, useState, useEffect, useRef, api, adapi, Icon, toast, errToast, confirmBox, Switch, size, date, openModal, ModalHead } from "./lib.js";
-import { WATCH_EVERY } from "./linkgrabber.js";
+import { html, useState, useEffect, useRef, api, adapi, Icon, toast, errToast, confirmBox, Switch, size, openModal, ModalHead } from "./lib.js";
 
 // AllDebrid: magnet links -> AllDebrid -> normal download links -> JDownloader.
 function AllDebrid() {
@@ -41,40 +40,6 @@ function AllDebrid() {
         : html`<small>Check the API key</small>`}</div>
       <div class="v" style="display:flex;gap:8px"><button class="btn pri" disabled=${busy} onClick=${save}>Save</button>
         <button class="btn" disabled=${busy || !s.hasKey} onClick=${test}><${Icon} n="check" />Test</button></div><div /></div>
-  </div>`;
-}
-
-// Pages / RSS feeds watched for new magnets (created with "Watch for updates" in Add links).
-function Watches() {
-  const [list, setList] = useState(null), [busy, setBusy] = useState("");
-  const load = () => adapi("watches").then(r => setList(r.watches)).catch(e => setList({ error: e.message }));
-  useEffect(() => { load(); }, []);
-  const act = async (id, action, body = {}, msg) => {
-    setBusy(id + action);
-    try { const r = await adapi(action, { id, ...body }); toast(r.result ? `Checked: ${r.result}` : msg || "Saved", "ok"); }
-    catch (e) { errToast(e); } finally { setBusy(""); load(); }
-  };
-  const remove = async w => {
-    if (await confirmBox("Stop watching", html`<p>Stop watching <b>${w.name}</b>?</p><p class="mute">Files already added stay in JDownloader.</p>`, "Stop watching", true))
-      act(w.id, "watchRemove", {}, "Watch removed");
-  };
-  if (!list) return null;
-  if (list.error) return html`<div class="card"><h3>Watched releases</h3><div class="set"><div class="k bad">${list.error}</div></div></div>`;
-  return html`<div class="card"><h3>Watched releases</h3>
-    ${!list.length ? html`<div class="set"><div class="k">None yet<small>When you add a magnet, tick <b>Watch for updates</b> and give the page or RSS feed
-      where new magnets (new episodes) appear.</small></div><div /><div /></div>` : null}
-    ${list.map(w => html`<div class="set" key=${w.id}>
-      <div class="k">${w.paused ? html`<span class="mute">${w.name}</span>` : w.name}
-        <small><a href=${w.url} target="_blank" rel="noopener noreferrer">${w.url}</a>${w.rt ? " · via rutracker feed" : ""}${w.filter ? ` · only "${w.filter}"` : ""}</small>
-        <small>${w.paused ? html`<b>paused</b> · ` : ""}last check ${date(w.lastCheck)}: ${w.lastError ? html`<span class="bad">${w.lastError}</span>` : w.lastResult}
-          ${w.lastNew ? ` · last new magnet ${date(w.lastNew)}` : ""}${w.opts?.destinationFolder ? ` · folder ${w.opts.destinationFolder}` : ""}</small></div>
-      <div class="v" style="display:flex;gap:6px;flex-wrap:wrap;align-items:center">
-        <select value=${w.every} title="Check every" onChange=${e => act(w.id, "watchUpdate", { every: Number(e.target.value) })}>
-          ${WATCH_EVERY.map(h => html`<option value=${h}>every ${h} h</option>`)}</select>
-        <button class="btn sm" disabled=${!!busy} onClick=${() => act(w.id, "watchCheck")}><${Icon} n="refresh" />${busy === w.id + "watchCheck" ? "Checking…" : "Check now"}</button>
-        <button class="btn sm" disabled=${!!busy} onClick=${() => act(w.id, "watchUpdate", { paused: !w.paused }, w.paused ? "Watching again" : "Paused")}>
-          <${Icon} n=${w.paused ? "play" : "pause"} />${w.paused ? "Resume" : "Pause"}</button>
-        <button class="btn sm danger" disabled=${!!busy} onClick=${() => remove(w)} title="Stop watching"><${Icon} n="trash" /></button></div><div /></div>`)}
   </div>`;
 }
 
@@ -221,5 +186,5 @@ export function Settings() {
       ${[["basic", "Basic"], ["alldebrid", "AllDebrid"], ["advanced", "Advanced"], ["ext", "Extensions"]].map(([k, l]) =>
         html`<button class="btn ${tab === k ? "on" : ""}" onClick=${() => go(k)}>${l}</button>`)}
     </div>
-    ${tab === "basic" ? html`<${Basic} />` : tab === "alldebrid" ? html`<${AllDebrid} /><${Watches} />` : tab === "advanced" ? html`<${Advanced} />` : html`<${Extensions} />`}`;
+    ${tab === "basic" ? html`<${Basic} />` : tab === "alldebrid" ? html`<${AllDebrid} />` : tab === "advanced" ? html`<${Advanced} />` : html`<${Extensions} />`}`;
 }

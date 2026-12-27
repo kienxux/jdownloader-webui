@@ -11,7 +11,7 @@ const PKGQ = { availableOfflineCount: true, availableOnlineCount: true, availabl
   bytesTotal: true, childCount: true, comment: true, enabled: true, hosts: true, priority: true, saveTo: true, status: true, maxResults: -1, startAt: 0 };
 
 // ------------------------------------------------------------ add links ---
-export function addLinksDialog(prefill = "") {
+export function addLinksDialog(prefill = "", { watch: watchOn = false } = {}) {
   return openModal(close => {
     const [f, setF] = useState({ links: prefill, packageName: "", destinationFolder: "", extractPassword: "", downloadPassword: "",
       priority: "DEFAULT", autostart: localStorage.getItem("jdw.add.autostart") !== "0", autoExtract: null,
@@ -23,7 +23,7 @@ export function addLinksDialog(prefill = "") {
     useEffect(() => { adapi("settings").then(s => { setAd(s.hasKey && s.enabled); setSkipDupes(s.skipDupes); }).catch(() => setAd(false)); }, []);
     const magnets = [...new Set(f.links.match(MAGNET_RE) || [])];
     // keep watching a page / RSS feed for newer magnets (new episodes) of this release
-    const [watch, setWatch] = useState(false), [w, setW] = useState({ url: "", every: 6, filter: "" });
+    const [watch, setWatch] = useState(watchOn), [w, setW] = useState({ url: "", every: 6, filter: "" });
     const fileRef = useRef();
     useEffect(() => { api("/linkgrabberv2/getDownloadFolderHistorySelectionBase").then(h => setHist(h || [])).catch(() => {}); }, []);
     const set = (k, v) => setF(o => ({ ...o, [k]: v }));
@@ -101,7 +101,7 @@ export function addLinksDialog(prefill = "") {
             <input type="url" required placeholder="rutracker topic link, or another page / RSS feed that gets the new magnets" value=${w.url}
               onInput=${e => setW({ ...w, url: e.target.value })} />
             <span class="hint">When a new magnet appears there (e.g. next episode), it is sent to AllDebrid and only the new files are
-              downloaded, with the options above. rutracker topics are followed through rutracker's official feed. Manage watches in Settings → AllDebrid.</span></div>
+              downloaded, with the options above. rutracker topics are followed through rutracker's official feed. All watches are on the Watches tab.</span></div>
           <div class="frow">
             <div class="field"><label>Check every</label><select value=${w.every} onChange=${e => setW({ ...w, every: Number(e.target.value) })}>
               ${WATCH_EVERY.map(h => html`<option value=${h}>${h} hour${h > 1 ? "s" : ""}</option>`)}</select></div>

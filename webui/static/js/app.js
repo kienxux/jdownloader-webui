@@ -4,10 +4,11 @@ import { html, render, useState, useEffect, api, adapi, usePoll, Icon, Toasts, M
 import { Downloads } from "./downloads.js";
 import { Linkgrabber, addLinksDialog } from "./linkgrabber.js";
 import { Accounts } from "./accounts.js";
+import { Watches } from "./watches.js";
 import { Settings } from "./settings.js";
 import { System, usePrompts } from "./system.js";
 
-const VIEWS = [["downloads", "Downloads", "download"], ["linkgrabber", "Link grabber", "link"], ["accounts", "Accounts", "user"],
+const VIEWS = [["downloads", "Downloads", "download"], ["linkgrabber", "Link grabber", "link"], ["watches", "Watches", "eye"], ["accounts", "Accounts", "user"],
   ["settings", "Settings", "gear"], ["system", "System", "info"]];
 
 function Login({ onDone }) {
@@ -136,6 +137,7 @@ function Shell({ sess }) {
     <main>
       ${view === "downloads" ? html`<${Downloads} onAddLinks=${() => addLinksDialog()} />`
         : view === "linkgrabber" ? html`<${Linkgrabber} onCount=${setLgCount} />`
+        : view === "watches" ? html`<${Watches} />`
         : view === "accounts" ? html`<${Accounts} />`
         : view === "settings" ? html`<${Settings} />`
         : html`<${System} authRequired=${sess.authRequired} version=${sess.version} />`}

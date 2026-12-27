@@ -109,7 +109,7 @@ JDownloader; clear it under Settings → AllDebrid.
 **Watch for updates (new episodes).** A magnet never changes – when an episode is added, the uploader
 publishes a new magnet on the release page. Tick **Watch for updates** when adding a magnet and enter where new
 magnets appear; the server checks it every 1–24 hours and sends any new magnet through the steps above (only new
-files). Watches are listed under Settings → AllDebrid (check now, pause, interval, remove).
+files). All watches are on the **Watches** tab (watch a release, check now, pause, interval, remove).
 
 - **rutracker**: paste the topic link (`…/viewtopic.php?t=…`). Topic pages are behind a bot check, so the topic is
   followed through rutracker's official Atom feeds (all sections, ~10 h back, checked at least every 2 h; once the
